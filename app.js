@@ -9,6 +9,8 @@ const state = {
   evalReports: null,
   busy: false,
   playgroundProblemId: null,
+  captcha: null,
+  captchaForm: { tier: "", family: "", seed: null },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -301,6 +303,76 @@ function renderGenerate() {
   `;
 }
 
+function renderCaptcha() {
+  if (state.captchaForm.seed == null) {
+    state.captchaForm.seed = Math.floor(Math.random() * 100000);
+  }
+  const families = (state.meta?.families || []).map((family) =>
+    `<option value="${escapeHtml(family.id)}" ${state.captchaForm.family === family.id ? "selected" : ""}>Tier ${escapeHtml(family.tier)} · ${escapeHtml(family.id)}</option>`
+  ).join("");
+  const issued = state.captcha;
+  const problem = issued?.problem;
+  $("view-captcha").innerHTML = `
+    <div class="hero">
+      <div>
+        <h2>Agent CAPTCHA</h2>
+        <p>Issue a fresh problem. The feed returns the prompt and the witness format. It does not return the known witness or the verifier source. Submit a witness and the isolated checker grades it.</p>
+      </div>
+    </div>
+    <article class="panel stack">
+      <label>Tier
+        <select id="captcha-tier">
+          <option value="" ${state.captchaForm.tier === "" ? "selected" : ""}>Any tier</option>
+          <option value="1" ${state.captchaForm.tier === "1" ? "selected" : ""}>Tier 1</option>
+          <option value="2" ${state.captchaForm.tier === "2" ? "selected" : ""}>Tier 2</option>
+          <option value="3" ${state.captchaForm.tier === "3" ? "selected" : ""}>Tier 3</option>
+        </select>
+      </label>
+      <label>Template
+        <select id="captcha-family">
+          <option value="" ${state.captchaForm.family === "" ? "selected" : ""}>Match tier / seed</option>
+          ${families}
+        </select>
+      </label>
+      <label>Seed
+        <input id="captcha-seed" type="number" value="${escapeHtml(state.captchaForm.seed)}" />
+      </label>
+      <button class="btn primary" id="captcha-issue">Issue challenge</button>
+    </article>
+    ${problem ? `
+      <article class="panel" style="margin-top:16px">
+        <div class="meta-row">${tierChip(problem.tier)}<span class="chip">${escapeHtml(issued.challenge_id)}</span><span class="chip">${issued.accepted ? "accepted" : "open"}</span></div>
+        <h3>${escapeHtml(problem.title)}</h3>
+        <p class="prompt">${escapeHtml(problem.prompt)}</p>
+        <h3 style="margin-top:18px">Candidate format</h3>
+        <p class="format">${escapeHtml(problem.solution_format)}</p>
+        <p class="format">Attempts so far: ${escapeHtml(issued.attempts)}</p>
+        <textarea id="captcha-candidate" spellcheck="false">${escapeHtml(issued.candidate || "")}</textarea>
+        <div class="actions">
+          <button class="btn primary" id="captcha-submit">Submit witness</button>
+        </div>
+        <div id="captcha-result">${captchaResultHtml(issued.result)}</div>
+      </article>
+    ` : `<div class="empty">No challenge issued yet.</div>`}
+  `;
+}
+
+function captchaResultHtml(result) {
+  if (!result) return `<div class="empty">No submission yet.</div>`;
+  const passed = Boolean(result.ok);
+  return `
+    <div class="result ${passed ? "pass" : "fail"}">
+      <h4>${passed ? "Accepted" : "Rejected"}</h4>
+      <div class="kv">
+        <span>code</span><div>${escapeHtml(result.code)}</div>
+        <span>reason</span><div>${escapeHtml(result.reason)}</div>
+        <span>latency</span><div>${escapeHtml(result.latency_ms)} ms</div>
+        <span>attempts</span><div>${escapeHtml(result.attempts)}</div>
+      </div>
+    </div>
+  `;
+}
+
 function renderEval() {
   const reports = state.evalReports;
   $("view-eval").innerHTML = `
@@ -378,6 +450,7 @@ function renderViews() {
   renderPlayground();
   renderSoundness();
   renderGenerate();
+  renderCaptcha();
   renderEval();
 }
 
@@ -457,6 +530,56 @@ async function runGenerate() {
   }
 }
 
+function readCaptchaForm() {
+  const tier = $("captcha-tier");
+  const family = $("captcha-family");
+  const seed = $("captcha-seed");
+  const candidate = $("captcha-candidate");
+  if (tier) state.captchaForm.tier = tier.value;
+  if (family) state.captchaForm.family = family.value;
+  if (seed && seed.value !== "") state.captchaForm.seed = Number(seed.value);
+  if (candidate && state.captcha) state.captcha.candidate = candidate.value;
+}
+
+async function runCaptchaIssue() {
+  readCaptchaForm();
+  setBusy(true);
+  try {
+    const body = { seed: Number(state.captchaForm.seed) };
+    if (state.captchaForm.tier) body.tier = Number(state.captchaForm.tier);
+    if (state.captchaForm.family) body.family = state.captchaForm.family;
+    const data = await api("/api/captcha", { method: "POST", body: JSON.stringify(body) });
+    state.captcha = { ...data, candidate: "", result: null };
+    renderCaptcha();
+    toast(`Issued ${data.challenge_id}`);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function runCaptchaSubmit() {
+  readCaptchaForm();
+  if (!state.captcha) return;
+  setBusy(true);
+  try {
+    const result = await api(`/api/captcha/${encodeURIComponent(state.captcha.challenge_id)}/submit`, {
+      method: "POST",
+      body: JSON.stringify({ candidate: state.captcha.candidate || "" }),
+    });
+    state.captcha.attempts = result.attempts;
+    state.captcha.accepted = result.accepted;
+    state.captcha.result = result;
+    renderCaptcha();
+    toast(result.ok ? "Witness accepted" : "Witness rejected");
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
 async function runEval() {
   setBusy(true);
   try {
@@ -504,7 +627,21 @@ document.addEventListener("click", async (event) => {
   if (event.target.id === "soundness-one") await runSoundness("one");
   if (event.target.id === "soundness-suite") await runSoundness("suite");
   if (event.target.id === "generate-btn") await runGenerate();
+  if (event.target.id === "captcha-issue") await runCaptchaIssue();
+  if (event.target.id === "captcha-submit") await runCaptchaSubmit();
   if (event.target.id === "eval-btn") await runEval();
+});
+
+document.addEventListener("input", (event) => {
+  if (event.target.id === "captcha-seed" || event.target.id === "captcha-candidate") {
+    readCaptchaForm();
+  }
+});
+
+document.addEventListener("change", (event) => {
+  if (event.target.id === "captcha-tier" || event.target.id === "captcha-family" || event.target.id === "captcha-seed") {
+    readCaptchaForm();
+  }
 });
 
 $("filter-tier").addEventListener("change", () => loadSuite().catch((error) => toast(error.message)));

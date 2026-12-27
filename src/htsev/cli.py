@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from htsev.bundle import default_suite_dir, get_problem, load_suite
+from htsev.captcha import CaptchaError, ChallengeStore
 from htsev.evaluate.harness import evaluate_suite, write_eval_outputs
 from htsev.evaluate.solvers import build_solver
 from htsev.generate.pipeline import GenerateRequest, generate_problems
@@ -110,6 +111,71 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _captcha_store(value: str | None) -> ChallengeStore:
+    return ChallengeStore(Path(value).resolve() if value else Path("htsev-captcha").resolve())
+
+
+def _print_captcha(payload: dict, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(payload, indent=2))
+        return
+    problem = payload["problem"]
+    print(f"challenge {payload['challenge_id']}")
+    print(f"family {payload['family']}  tier {payload['tier']}  attempts {payload['attempts']}")
+    print(f"accepted {payload['accepted']}")
+    print()
+    print(problem["title"])
+    print(problem["prompt"])
+    print()
+    print(problem["solution_format"])
+
+
+def cmd_captcha_issue(args: argparse.Namespace) -> int:
+    store = _captcha_store(args.store)
+    try:
+        record = store.issue(family=args.family, tier=args.tier, seed=args.seed)
+        payload = store.describe(record.challenge_id)
+    except CaptchaError as exc:
+        print(exc.message, file=sys.stderr)
+        return 1 if exc.status >= 500 else 2
+    _print_captcha(payload, args.json)
+    return 0
+
+
+def cmd_captcha_show(args: argparse.Namespace) -> int:
+    store = _captcha_store(args.store)
+    try:
+        payload = store.describe(args.challenge_id)
+    except FileNotFoundError:
+        print(f"unknown challenge {args.challenge_id}", file=sys.stderr)
+        return 2
+    _print_captcha(payload, args.json)
+    return 0
+
+
+def cmd_captcha_submit(args: argparse.Namespace) -> int:
+    store = _captcha_store(args.store)
+    if args.candidate is None:
+        raw = sys.stdin.read()
+    else:
+        raw = Path(args.candidate).read_text(encoding="utf-8")
+    try:
+        payload = store.submit(args.challenge_id, raw)
+    except FileNotFoundError:
+        print(f"unknown challenge {args.challenge_id}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        status = "accepted" if payload["ok"] else "rejected"
+        print(
+            f"{status}  code={payload['code']}  attempts={payload['attempts']}  "
+            f"latency_ms={payload['latency_ms']}"
+        )
+        print(payload["reason"])
+    return 0 if payload["ok"] else 1
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     client = None
     if args.solver == "llm":
@@ -170,6 +236,30 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--host", default=None, help="Bind address (default: HOST or 0.0.0.0)")
     serve_parser.add_argument("--port", type=int, default=None, help="Port (default: PORT or 8765)")
     serve_parser.set_defaults(func=cmd_serve)
+
+    captcha_parser = sub.add_parser("captcha", help="Issue and grade agent-CAPTCHA challenges")
+    captcha_sub = captcha_parser.add_subparsers(dest="captcha_command", required=True)
+
+    captcha_issue = captcha_sub.add_parser("issue", help="Mint a challenge with no witness attached")
+    captcha_issue.add_argument("--family", choices=sorted(FAMILIES))
+    captcha_issue.add_argument("--tier", type=int, choices=[1, 2, 3])
+    captcha_issue.add_argument("--seed", type=int, default=1)
+    captcha_issue.add_argument("--store", help="Challenge directory (default: ./htsev-captcha)")
+    captcha_issue.add_argument("--json", action="store_true")
+    captcha_issue.set_defaults(func=cmd_captcha_issue)
+
+    captcha_show = captcha_sub.add_parser("show", help="Print a challenge without its witness")
+    captcha_show.add_argument("challenge_id")
+    captcha_show.add_argument("--store", help="Challenge directory (default: ./htsev-captcha)")
+    captcha_show.add_argument("--json", action="store_true")
+    captcha_show.set_defaults(func=cmd_captcha_show)
+
+    captcha_submit = captcha_sub.add_parser("submit", help="Grade a witness against a challenge")
+    captcha_submit.add_argument("challenge_id")
+    captcha_submit.add_argument("--candidate", help="Witness file. Omit to read stdin.")
+    captcha_submit.add_argument("--store", help="Challenge directory (default: ./htsev-captcha)")
+    captcha_submit.add_argument("--json", action="store_true")
+    captcha_submit.set_defaults(func=cmd_captcha_submit)
 
     eval_parser = sub.add_parser("eval", help="Evaluate a solver on a suite")
     eval_parser.add_argument("--solver", choices=["oracle", "naive", "baseline", "llm"], default="oracle")

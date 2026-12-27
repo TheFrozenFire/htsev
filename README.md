@@ -93,6 +93,24 @@ htsev eval --solver naive --out eval-out
 
 `eval` writes `results.json` and `summary.md`. The asymmetry ratio is `solve_latency / verify_latency`. Verify latency includes isolated subprocess startup, so ratios below 1 are expected for oracle and other instant solvers. `generate` without `--offline` expects an OpenAI-compatible API key.
 
+## Agent CAPTCHA feed
+
+`htsev captcha` mints a fresh offline problem and grades a witness against its verifier. The public payload is the prompt, the witness format, the resource limits, and the instance data. It does not include the known witness, the verifier source, or the soundness cases. Those files stay in the challenge directory.
+
+```bash
+htsev captcha issue --family hop_sequence --seed 3 --json
+htsev captcha show c0123456789abcdef
+htsev captcha submit c0123456789abcdef --candidate witness.json
+```
+
+The default store is `./htsev-captcha`. The web app exposes the same feed:
+
+- `POST /api/captcha` with `{family, tier, seed}` issues a challenge
+- `GET /api/captcha/<id>` returns the public view
+- `POST /api/captcha/<id>/submit` with `{candidate}` runs the isolated verifier
+
+The CAPTCHA tab in the web app issues a challenge and submits a witness. Generated showcase problems stay on `/api/problems`. Challenge bundles are not listed there.
+
 Useful flags:
 
 - `--suite DIR` to use a suite other than the packaged seeds
@@ -130,6 +148,7 @@ Open `http://127.0.0.1:8765`. The UI talks to the real engine:
 - `POST /api/problems/<id>/soundness` and `POST /api/soundness` for the validator
 - `POST /api/generate` for the offline parametric generator
 - `POST /api/eval` for oracle, baseline, and naive solvers
+- `POST /api/captcha`, `GET /api/captcha/<id>`, and `POST /api/captcha/<id>/submit` for the agent feed
 
 Generated instances are stored under `$HTSEV_DATA_DIR` or a temporary directory for the life of the process.
 
