@@ -14,6 +14,14 @@ def default_generated_dir() -> Path:
     return Path(tempfile.gettempdir()) / "htsev-web" / "generated"
 
 
+def default_store_path(generated_dir: Path | None = None) -> Path:
+    override = os.environ.get("HTSEV_STORE_PATH")
+    if override:
+        return Path(override)
+    root = generated_dir or default_generated_dir()
+    return Path(root).resolve().parent / "htsev.db"
+
+
 def static_dir() -> Path:
     packaged = Path(__file__).resolve().parent / "static"
     if (packaged / "index.html").is_file():

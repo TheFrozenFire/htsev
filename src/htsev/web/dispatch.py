@@ -20,7 +20,9 @@ from htsev.web.api import (
 )
 from htsev.web.captcha import CaptchaStore, challenge_brief, challenge_markdown
 from htsev.web.catalog import Catalog
-from htsev.web.server_paths import default_generated_dir, static_dir
+from htsev.web.origin import public_base_url
+from htsev.web.server_paths import default_generated_dir, default_store_path, static_dir
+from htsev.web.store import DurableStore
 
 MAX_BODY_BYTES = 80_000
 STATIC_TYPES = {
@@ -48,9 +50,14 @@ class ShowcaseApp:
         generated_dir: Path | None = None,
         assets: Path | None = None,
         catalog: Catalog | None = None,
+        store: DurableStore | None = None,
     ) -> None:
-        self.catalog = catalog or Catalog(generated_dir or default_generated_dir())
-        self.captcha = CaptchaStore(self.catalog)
+        generated = generated_dir or default_generated_dir()
+        self.store = store or DurableStore(sqlite_path=default_store_path(generated))
+        self.catalog = catalog or Catalog(generated, store=self.store)
+        if self.catalog.store is None:
+            self.catalog.store = self.store
+        self.captcha = CaptchaStore(self.catalog, self.store)
         self.assets = (assets or static_dir()).resolve()
 
     def handle(
@@ -153,12 +160,7 @@ class ShowcaseApp:
         raise ApiError(404, "not found")
 
     def _base_url(self, headers: HeaderMap) -> str:
-        forwarded_host = headers.get("X-Forwarded-Host")
-        host = (forwarded_host.split(",")[0].strip() if forwarded_host else "") or headers.get("Host") or "127.0.0.1"
-        proto = headers.get("X-Forwarded-Proto").split(",")[0].strip().lower()
-        if proto not in {"http", "https"}:
-            proto = "http"
-        return f"{proto}://{host}"
+        return public_base_url(headers)
 
     def _wants_json(self, query: dict[str, list[str]], headers: HeaderMap) -> bool:
         if query.get("format", [""])[-1] == "json":
