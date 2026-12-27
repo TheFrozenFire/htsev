@@ -47,8 +47,10 @@ class HtsevHandler(BaseHTTPRequestHandler):
             length = 0
         read_n = min(max(length, 0), MAX_BODY_BYTES + 1)
         body = self.rfile.read(read_n) if read_n else b""
-        headers = HeaderMap({key: value for key, value in self.headers.items()})
-        status, content_type, payload = self.server.showcase.handle(
+        header_items = {key: value for key, value in self.headers.items()}
+        header_items["Client-IP"] = self.client_address[0]
+        headers = HeaderMap(header_items)
+        status, content_type, payload, extra_headers = self.server.showcase.handle(
             self.command,
             self.path,
             headers,
@@ -58,6 +60,8 @@ class HtsevHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
+        for key, value in extra_headers.items():
+            self.send_header(key, value)
         self.end_headers()
         if not head_only:
             self.wfile.write(payload)

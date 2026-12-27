@@ -3,22 +3,27 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from htsev.bundle import read_case
+from htsev.bundle import load_bundle, read_case
 from htsev.generate.pipeline import GenerateRequest, generate_problems
 from htsev.generate.templates import FAMILY_TIERS, families_for_tier
 from htsev.runner import run_verifier
-from htsev.web.api import ApiError
-from htsev.web.catalog import Catalog
+from htsev.web.api import ApiError, simulate_enabled
+from htsev.web.catalog import HIDDEN_PREFIX, Catalog
 from htsev.web.store import DurableStore
 
 SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
+SESSION_TTL_SECONDS = int(os.environ.get("HTSEV_SESSION_TTL_SECONDS", "3600"))
+MAX_ATTEMPTS_PER_CHALLENGE = int(os.environ.get("HTSEV_CAPTCHA_MAX_ATTEMPTS", "8"))
+MAX_HISTORY = int(os.environ.get("HTSEV_CAPTCHA_MAX_HISTORY", "20"))
 
 
 @dataclass
@@ -100,7 +105,6 @@ class CaptchaStore:
         self.store = store
         self._sessions: dict[str, CaptchaSession] = {}
         self._lock = threading.Lock()
-        self._seed = int(time.time()) % 100000
 
     def _save(self, session: CaptchaSession) -> None:
         self._sessions[session.session_id] = session
@@ -117,18 +121,23 @@ class CaptchaStore:
         session_id = secrets.token_urlsafe(12)
         if problem_id:
             try:
-                bundle, _source = self.catalog.get(str(problem_id))
+                bundle, _source = self.catalog.get(str(problem_id), include_hidden=False)
             except FileNotFoundError as exc:
                 raise ApiError(404, f"unknown problem {problem_id}") from exc
+            family = str(bundle.spec.metadata.get("family") or "")
+            if family not in FAMILY_TIERS:
+                raise ApiError(400, f"problem {problem_id} has no mintable family")
+            minted_id = self._mint_challenge(tier=bundle.spec.tier, family=family)
             session = CaptchaSession(
                 session_id=session_id,
                 tier=bundle.spec.tier,
-                family=bundle.spec.metadata.get("family"),
-                current_problem_id=bundle.id,
+                family=family,
+                current_problem_id=minted_id,
                 pinned=True,
             )
             with self._lock:
                 self._save(session)
+            self._cleanup()
             return session
         if family is not None and family not in FAMILY_TIERS:
             raise ApiError(400, f"unknown family {family}")
@@ -145,6 +154,7 @@ class CaptchaStore:
         )
         with self._lock:
             self._save(session)
+        self._cleanup()
         return session
 
     def get(self, session_id: str) -> CaptchaSession:
@@ -157,14 +167,20 @@ class CaptchaStore:
                     raise ApiError(404, "unknown session")
                 session = CaptchaSession.from_record(record)
                 self._sessions[session_id] = session
-                return session
-            session = self._sessions.get(session_id)
+            else:
+                session = self._sessions.get(session_id)
         if session is None:
+            raise ApiError(404, "unknown session")
+        if time.time() - session.created_at > SESSION_TTL_SECONDS:
             raise ApiError(404, "unknown session")
         return session
 
     def submit(self, session_id: str, payload: Any) -> dict[str, Any]:
         session = self.get(session_id)
+        if session.pinned and session.unlocked:
+            raise ApiError(409, "challenge already solved")
+        if session.attempts >= MAX_ATTEMPTS_PER_CHALLENGE:
+            raise ApiError(429, "too many attempts for this challenge", retry_after=SESSION_TTL_SECONDS)
         candidate_raw = _candidate_raw(payload)
         try:
             bundle, _source = self.catalog.get(session.current_problem_id)
@@ -215,11 +231,13 @@ class CaptchaStore:
                     "solved_at": time.time(),
                 }
             )
+            session.history = session.history[-MAX_HISTORY:]
             if session.pinned:
                 next_id = session.current_problem_id
             else:
                 next_id = self._mint_challenge(tier=session.tier, family=session.family)
                 session.current_problem_id = next_id
+                session.attempts = 0
             self._save(session)
         result["unlocked"] = True
         result["credits"] = session.credits
@@ -228,6 +246,8 @@ class CaptchaStore:
         return result
 
     def simulate(self, session_id: str) -> dict[str, Any]:
+        if not simulate_enabled():
+            raise ApiError(404, "not found")
         session = self.get(session_id)
         try:
             bundle, _source = self.catalog.get(session.current_problem_id)
@@ -244,15 +264,15 @@ class CaptchaStore:
 
     def _mint_challenge(self, *, tier: int | None, family: str | None) -> str:
         with self.catalog.lock():
-            self._seed += 1
+            seed = secrets.randbits(62)
             chosen_family = family
             if chosen_family is None:
                 names = families_for_tier(tier)
-                chosen_family = names[self._seed % len(names)]
+                chosen_family = names[secrets.randbelow(len(names))]
             request = GenerateRequest(
                 out_dir=self.catalog.generated_dir,
                 count=1,
-                seed=self._seed,
+                seed=seed,
                 family=chosen_family,
                 tier=tier,
                 offline=True,
@@ -262,9 +282,45 @@ class CaptchaStore:
             result = generate_problems(request)
             if not result.ok or not result.items:
                 raise ApiError(500, result.errors[0] if result.errors else "challenge generation failed")
-            problem_id = result.items[0].problem_id
-            self.catalog.persist_generated(problem_id)
+            problem_id = self._hide_bundle(result.items[0].problem_id)
+            self.catalog.persist_generated(problem_id, hidden=True)
             return problem_id
+
+    def _hide_bundle(self, problem_id: str) -> str:
+        source = self.catalog.generated_dir / problem_id
+        bundle = load_bundle(source)
+        hidden_id = f"{HIDDEN_PREFIX}{secrets.token_hex(12)}"
+        dest = self.catalog.generated_dir / hidden_id
+        dest.mkdir(parents=True, exist_ok=True)
+        spec = bundle.spec.to_dict()
+        spec["id"] = hidden_id
+        metadata = dict(spec.get("metadata") or {})
+        metadata.pop("seed", None)
+        spec["metadata"] = metadata
+        (dest / "problem.json").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
+        (dest / "verifier.py").write_text(bundle.verifier_path.read_text(encoding="utf-8"), encoding="utf-8")
+        for path in source.rglob("*"):
+            if path.is_file() and path.name not in {"problem.json", "verifier.py"}:
+                target = dest / path.relative_to(source)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+        shutil.rmtree(source, ignore_errors=True)
+        if self.catalog.store is not None:
+            self.catalog.store.delete_bundle(problem_id)
+        return hidden_id
+
+    def _cleanup(self) -> None:
+        now = time.time()
+        if self.store is not None:
+            self.store.delete_expired_sessions(now=now, ttl_seconds=SESSION_TTL_SECONDS)
+            keep = self.store.list_active_problem_ids(now=now, ttl_seconds=SESSION_TTL_SECONDS)
+        else:
+            keep = {
+                session.current_problem_id
+                for session in self._sessions.values()
+                if now - session.created_at <= SESSION_TTL_SECONDS
+            }
+        self.catalog.prune_generated(keep_ids=keep)
 
 
 def _candidate_raw(payload: Any) -> str:

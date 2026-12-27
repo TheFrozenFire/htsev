@@ -185,13 +185,22 @@ def test_explorer_challenge_session_pins_problem_and_reports_result(web_server: 
     session_id = created["session_id"]
     assert created["pinned"] is True
     assert created["locked"] is True
-    assert created["challenge"]["id"] == "t3-argon2-pow"
+    challenge_id = created["challenge"]["id"]
+    assert challenge_id.startswith("cap-")
+    assert challenge_id != "t3-argon2-pow"
     assert created["last_result"] is None
     assert "witness" not in json.dumps(created).lower()
+    assert "seed" not in json.dumps(created).lower()
+
+    with pytest.raises(urllib.error.HTTPError) as hidden:
+        _get(web_server + f"/api/problems/{challenge_id}")
+    assert hidden.value.code == 404
+    status, listed = _get(web_server + "/api/problems")
+    assert all(not item["id"].startswith("cap-") for item in listed["problems"])
 
     status, markdown = _get(web_server + f"/c/{session_id}")
     assert status == 200
-    assert "t3-argon2-pow" in markdown
+    assert challenge_id in markdown
     assert "nonce" in markdown
     assert "243" not in markdown
 
@@ -202,11 +211,9 @@ def test_explorer_challenge_session_pins_problem_and_reports_result(web_server: 
     assert waiting["locked"] is True
     assert waiting["attempts"] == 1
     assert waiting["last_result"]["ok"] is False
-    assert waiting["challenge"]["id"] == "t3-argon2-pow"
+    assert waiting["challenge"]["id"] == challenge_id
 
-    status, detail = _get(web_server + "/api/problems/t3-argon2-pow")
-    witness = json.loads(detail["cases"]["valid"][0]["raw"])
-    status, accepted = _post(web_server + f"/c/{session_id}/submit", witness)
+    status, accepted = _post(web_server + f"/api/captcha/sessions/{session_id}/simulate", {})
     assert status == 200
     assert accepted["ok"] is True
     status, solved = _get(web_server + f"/c/{session_id}/status")
@@ -214,5 +221,9 @@ def test_explorer_challenge_session_pins_problem_and_reports_result(web_server: 
     assert solved["credits"] == 1
     assert solved["attempts"] == 2
     assert solved["last_result"]["ok"] is True
-    assert solved["challenge"]["id"] == "t3-argon2-pow"
+    assert solved["challenge"]["id"] == challenge_id
     assert solved["history"]
+
+    status, replay = _post(web_server + f"/c/{session_id}/submit", {"nonce": "243"})
+    assert status == 409
+    assert replay["error"] == "challenge already solved"

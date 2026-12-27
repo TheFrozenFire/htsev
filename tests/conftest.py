@@ -15,3 +15,8 @@ def suite_dir() -> Path:
 @pytest.fixture(scope="session")
 def seed_bundles():
     return load_suite()
+
+
+@pytest.fixture(autouse=True)
+def enable_simulate_for_existing_flows(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("HTSEV_ENABLE_SIMULATE", "1")

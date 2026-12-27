@@ -15,7 +15,9 @@ _STATUS_TEXT = {
     200: "OK",
     400: "Bad Request",
     404: "Not Found",
+    409: "Conflict",
     413: "Payload Too Large",
+    429: "Too Many Requests",
     500: "Internal Server Error",
 }
 
@@ -36,6 +38,8 @@ def _headers_from_environ(environ: dict[str, Any]) -> dict[str, str]:
         headers["Content-Type"] = str(environ["CONTENT_TYPE"])
     if environ.get("CONTENT_LENGTH"):
         headers["Content-Length"] = str(environ["CONTENT_LENGTH"])
+    if environ.get("REMOTE_ADDR"):
+        headers["Client-IP"] = str(environ["REMOTE_ADDR"])
     return headers
 
 
@@ -60,13 +64,14 @@ def application(environ: dict[str, Any], start_response: StartResponse) -> Itera
     raw_path = f"{path}?{query}" if query else path
     headers = _headers_from_environ(environ)
     body = _read_body(environ) if method in {"POST", "PUT", "PATCH"} else b""
-    status, content_type, payload = get_showcase().handle(method, raw_path, headers, body)
+    status, content_type, payload, extra_headers = get_showcase().handle(method, raw_path, headers, body)
     reason = _STATUS_TEXT.get(status, "OK")
     response_headers = [
         ("Content-Type", content_type),
         ("Content-Length", str(len(payload))),
         ("Cache-Control", "no-store"),
     ]
+    response_headers.extend(extra_headers.items())
     start_response(f"{status} {reason}", response_headers)
     if method == "HEAD":
         return [b""]

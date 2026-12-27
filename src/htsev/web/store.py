@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,15 @@ SCHEMA_STATEMENTS = (
     CREATE TABLE IF NOT EXISTS generated_bundles (
       problem_id TEXT PRIMARY KEY,
       files_json TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rate_limits (
+      ip TEXT NOT NULL,
+      bucket TEXT NOT NULL,
+      window_start DOUBLE PRECISION NOT NULL,
+      count INTEGER NOT NULL,
+      PRIMARY KEY (ip, bucket)
     )
     """,
 )
@@ -59,7 +69,18 @@ class DurableStore:
         with self._connect() as conn:
             for statement in SCHEMA_STATEMENTS:
                 conn.execute(statement)
+            self._ensure_column(conn, "generated_bundles", "hidden", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "generated_bundles", "created_at", "DOUBLE PRECISION NOT NULL DEFAULT 0")
             conn.commit()
+
+    def _ensure_column(self, conn: Any, table: str, column: str, decl: str) -> None:
+        if self.database_url:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {decl}")
+            return
+        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        names = {row[1] for row in rows}
+        if column not in names:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     def save_session(self, payload: dict[str, Any]) -> None:
         sql = """
@@ -121,14 +142,17 @@ class DurableStore:
             "created_at": float(row[10]),
         }
 
-    def save_bundle(self, problem_id: str, files: dict[str, str]) -> None:
+    def save_bundle(self, problem_id: str, files: dict[str, str], *, hidden: bool = False) -> None:
         self._execute(
             """
-            INSERT INTO generated_bundles (problem_id, files_json)
-            VALUES (?, ?)
-            ON CONFLICT(problem_id) DO UPDATE SET files_json = excluded.files_json
+            INSERT INTO generated_bundles (problem_id, files_json, hidden, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(problem_id) DO UPDATE SET
+              files_json = excluded.files_json,
+              hidden = excluded.hidden,
+              created_at = excluded.created_at
             """,
-            (problem_id, json.dumps(files)),
+            (problem_id, json.dumps(files), 1 if hidden else 0, time.time()),
         )
 
     def load_bundle(self, problem_id: str) -> dict[str, str] | None:
@@ -140,6 +164,79 @@ class DurableStore:
             return None
         payload = json.loads(row[0])
         return {str(key): str(value) for key, value in payload.items()}
+
+    def bundle_hidden(self, problem_id: str) -> bool:
+        row = self._fetchone(
+            "SELECT hidden FROM generated_bundles WHERE problem_id = ?",
+            (problem_id,),
+        )
+        return bool(row and row[0])
+
+    def list_bundles(self) -> list[tuple[str, bool, float]]:
+        rows = self._fetchall(
+            "SELECT problem_id, hidden, created_at FROM generated_bundles ORDER BY created_at ASC"
+        )
+        return [(str(row[0]), bool(row[1]), float(row[2] or 0)) for row in rows]
+
+    def delete_bundle(self, problem_id: str) -> None:
+        self._execute("DELETE FROM generated_bundles WHERE problem_id = ?", (problem_id,))
+
+    def list_active_problem_ids(self, *, now: float, ttl_seconds: float) -> set[str]:
+        rows = self._fetchall(
+            "SELECT current_problem_id, created_at FROM captcha_sessions",
+        )
+        active: set[str] = set()
+        for problem_id, created_at in rows:
+            if now - float(created_at) <= ttl_seconds:
+                active.add(str(problem_id))
+        return active
+
+    def delete_expired_sessions(self, *, now: float, ttl_seconds: float) -> None:
+        self._execute(
+            "DELETE FROM captcha_sessions WHERE created_at < ?",
+            (now - ttl_seconds,),
+        )
+
+    def hit_rate_limit(
+        self,
+        ip: str,
+        bucket: str,
+        limit: int,
+        window: int,
+        now: float,
+    ) -> tuple[bool, int]:
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    self._adapt("SELECT window_start, count FROM rate_limits WHERE ip = ? AND bucket = ?"),
+                    (ip, bucket),
+                ).fetchone()
+                if row is None or now - float(row[0]) >= window:
+                    conn.execute(
+                        self._adapt(
+                            """
+                            INSERT INTO rate_limits (ip, bucket, window_start, count)
+                            VALUES (?, ?, ?, 1)
+                            ON CONFLICT(ip, bucket) DO UPDATE SET
+                              window_start = excluded.window_start,
+                              count = excluded.count
+                            """
+                        ),
+                        (ip, bucket, now),
+                    )
+                    conn.commit()
+                    return True, 0
+                count = int(row[1]) + 1
+                retry_after = max(1, int(window - (now - float(row[0]))))
+                if count > limit:
+                    conn.commit()
+                    return False, retry_after
+                conn.execute(
+                    self._adapt("UPDATE rate_limits SET count = ? WHERE ip = ? AND bucket = ?"),
+                    (count, ip, bucket),
+                )
+                conn.commit()
+                return True, 0
 
     def _execute(self, sql: str, values: tuple[Any, ...]) -> None:
         with self._lock:
@@ -153,6 +250,13 @@ class DurableStore:
                 cursor = conn.execute(self._adapt(sql), values)
                 row = cursor.fetchone()
         return tuple(row) if row is not None else None
+
+    def _fetchall(self, sql: str, values: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+        with self._lock:
+            with self._connect() as conn:
+                cursor = conn.execute(self._adapt(sql), values)
+                rows = cursor.fetchall()
+        return [tuple(row) for row in rows]
 
     def _adapt(self, sql: str) -> str:
         if self.database_url:

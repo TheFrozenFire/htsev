@@ -17,7 +17,9 @@ from htsev.web.api import (
     handle_meta,
     handle_soundness,
     handle_verify,
+    simulate_enabled,
 )
+from htsev.web.limits import RateLimiter, client_ip
 from htsev.web.captcha import CaptchaStore, challenge_brief, challenge_markdown
 from htsev.web.catalog import Catalog
 from htsev.web.origin import public_base_url
@@ -58,6 +60,7 @@ class ShowcaseApp:
         if self.catalog.store is None:
             self.catalog.store = self.store
         self.captcha = CaptchaStore(self.catalog, self.store)
+        self.limiter = RateLimiter(self.store)
         self.assets = (assets or static_dir()).resolve()
 
     def handle(
@@ -66,7 +69,7 @@ class ShowcaseApp:
         raw_path: str,
         headers: Mapping[str, str] | HeaderMap | None,
         body: bytes,
-    ) -> tuple[int, str, bytes]:
+    ) -> tuple[int, str, bytes, dict[str, str]]:
         header_map = headers if isinstance(headers, HeaderMap) else HeaderMap(headers)
         parsed = urlparse(raw_path)
         path = unquote(parsed.path)
@@ -78,7 +81,12 @@ class ShowcaseApp:
                 return self._handle_challenge(method, path, query, header_map, body)
             return self._handle_static(path)
         except ApiError as exc:
-            return _json_response(exc.status, {"error": exc.message})
+            extra = {}
+            payload = {"error": exc.message}
+            if exc.retry_after is not None:
+                extra["Retry-After"] = str(exc.retry_after)
+                payload["retry_after"] = exc.retry_after
+            return _json_response(exc.status, payload, extra)
         except Exception:
             return _json_response(500, {"error": "internal server error"})
 
@@ -106,7 +114,7 @@ class ShowcaseApp:
         query: dict[str, list[str]],
         headers: HeaderMap,
         body: bytes,
-    ) -> tuple[int, str, bytes]:
+    ) -> tuple[int, str, bytes, dict[str, str]]:
         catalog = self.catalog
         flat_query = {key: values[-1] for key, values in query.items() if values}
         if method == "GET" and path == "/api/health":
@@ -124,19 +132,30 @@ class ShowcaseApp:
             if method == "GET" and len(parts) == 1:
                 return _json_response(200, handle_detail(catalog, problem_id))
             if method == "POST" and parts[1:] == ["verify"]:
+                self.limiter.check(client_ip(headers), "verify")
                 return _json_response(200, handle_verify(catalog, problem_id, self._read_json(headers, body)))
             if method == "POST" and parts[1:] == ["soundness"]:
+                self.limiter.check(client_ip(headers), "soundness")
                 return _json_response(
                     200,
                     handle_soundness(catalog, problem_id, self._read_json(headers, body)),
                 )
         if method == "POST" and path == "/api/soundness":
+            self.limiter.check(client_ip(headers), "soundness")
             return _json_response(200, handle_soundness(catalog, None, self._read_json(headers, body)))
         if method == "POST" and path == "/api/generate":
-            return _json_response(200, handle_generate(catalog, self._read_json(headers, body)))
+            self.limiter.check(client_ip(headers), "generate")
+            generated = handle_generate(catalog, self._read_json(headers, body))
+            problem_id = generated.get("problem", {}).get("id")
+            if problem_id:
+                catalog.persist_generated(str(problem_id), hidden=False)
+            catalog.prune_generated()
+            return _json_response(200, generated)
         if method == "POST" and path == "/api/eval":
+            self.limiter.check(client_ip(headers), "eval")
             return _json_response(200, handle_eval(catalog, self._read_json(headers, body)))
         if method == "POST" and path == "/api/captcha/sessions":
+            self.limiter.check(client_ip(headers), "captcha")
             payload = self._read_json(headers, body)
             if not isinstance(payload, dict):
                 raise ApiError(400, "JSON body must be an object")
@@ -155,6 +174,8 @@ class ShowcaseApp:
             rest = path[len("/api/captcha/sessions/") :]
             parts = [part for part in rest.split("/") if part]
             if method == "POST" and len(parts) == 2 and parts[1] == "simulate":
+                if not simulate_enabled():
+                    raise ApiError(404, "not found")
                 result = self.captcha.simulate(parts[0])
                 return _json_response(200, result)
         raise ApiError(404, "not found")
@@ -175,7 +196,7 @@ class ShowcaseApp:
         query: dict[str, list[str]],
         headers: HeaderMap,
         body: bytes,
-    ) -> tuple[int, str, bytes]:
+    ) -> tuple[int, str, bytes, dict[str, str]]:
         parts = [part for part in path.split("/") if part]
         if len(parts) < 2:
             raise ApiError(404, "not found")
@@ -187,17 +208,18 @@ class ShowcaseApp:
             if self._wants_json(query, headers):
                 return _json_response(200, challenge_brief(session, catalog, base_url))
             markdown = challenge_markdown(session, catalog, base_url)
-            return 200, "text/markdown; charset=utf-8", markdown.encode("utf-8")
+            return 200, "text/markdown; charset=utf-8", markdown.encode("utf-8"), {}
         if method == "GET" and parts[2:] == ["status"]:
             payload = session.to_status(catalog)
             payload["challenge_url"] = f"{base_url}/c/{session.session_id}"
             return _json_response(200, payload)
         if method == "POST" and parts[2:] == ["submit"]:
+            self.limiter.check(client_ip(headers), "submit")
             result = self.captcha.submit(session_id, self._read_json(headers, body))
             return _json_response(200, result)
         raise ApiError(404, "not found")
 
-    def _handle_static(self, path: str) -> tuple[int, str, bytes]:
+    def _handle_static(self, path: str) -> tuple[int, str, bytes, dict[str, str]]:
         relative = "index.html" if path in {"", "/"} else path.lstrip("/")
         if "/" in relative or relative.startswith("."):
             raise ApiError(404, "not found")
@@ -210,8 +232,12 @@ class ShowcaseApp:
             target = self.assets / "index.html"
         suffix = target.suffix.lower()
         content_type = STATIC_TYPES.get(suffix, "application/octet-stream")
-        return 200, content_type, target.read_bytes()
+        return 200, content_type, target.read_bytes(), {}
 
 
-def _json_response(status: int, payload: dict[str, Any]) -> tuple[int, str, bytes]:
-    return status, "application/json; charset=utf-8", dumps(payload)
+def _json_response(
+    status: int,
+    payload: dict[str, Any],
+    extra_headers: dict[str, str] | None = None,
+) -> tuple[int, str, bytes, dict[str, str]]:
+    return status, "application/json; charset=utf-8", dumps(payload), extra_headers or {}

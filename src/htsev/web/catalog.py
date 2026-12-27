@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import threading
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,8 @@ from htsev.schema import SchemaError
 from htsev.web.store import DurableStore
 
 PROBLEM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
+HIDDEN_PREFIX = "cap-"
+MAX_GENERATED_BUNDLES = int(os.environ.get("HTSEV_MAX_GENERATED_BUNDLES", "48"))
 
 
 class Catalog:
@@ -27,18 +31,40 @@ class Catalog:
         self.store = store
         self._lock = threading.Lock()
 
-    def list_bundles(self) -> list[tuple[ProblemBundle, str]]:
+    def is_hidden(self, problem_id: str) -> bool:
+        if problem_id.startswith(HIDDEN_PREFIX):
+            return True
+        if self.store is not None and self.store.bundle_hidden(problem_id):
+            return True
+        return False
+
+    def list_bundles(self, *, include_hidden: bool = False) -> list[tuple[ProblemBundle, str]]:
         items: list[tuple[ProblemBundle, str]] = []
         for bundle in load_suite(self.seed_dir):
             items.append((bundle, "seed"))
+        seen = {bundle.id for bundle, _origin in items}
         if self.generated_dir.is_dir():
             for child in sorted(self.generated_dir.iterdir()):
                 if child.is_dir() and (child / "problem.json").is_file():
+                    if not include_hidden and self.is_hidden(child.name):
+                        continue
                     items.append((load_bundle(child), "generated"))
+                    seen.add(child.name)
+        if include_hidden and self.store is not None:
+            for problem_id, hidden, _created in self.store.list_bundles():
+                if problem_id in seen:
+                    continue
+                if hidden or problem_id.startswith(HIDDEN_PREFIX):
+                    try:
+                        items.append(self.get(problem_id, include_hidden=True))
+                    except FileNotFoundError:
+                        continue
         return items
 
-    def get(self, problem_id: str) -> tuple[ProblemBundle, str]:
+    def get(self, problem_id: str, *, include_hidden: bool = True) -> tuple[ProblemBundle, str]:
         if not PROBLEM_ID_RE.match(problem_id):
+            raise FileNotFoundError(problem_id)
+        if not include_hidden and self.is_hidden(problem_id):
             raise FileNotFoundError(problem_id)
         seed_path = self.seed_dir / problem_id
         if seed_path.is_dir():
@@ -53,7 +79,7 @@ class Catalog:
                 return load_bundle(generated_path), "generated"
         raise FileNotFoundError(problem_id)
 
-    def persist_generated(self, problem_id: str) -> None:
+    def persist_generated(self, problem_id: str, *, hidden: bool = False) -> None:
         if self.store is None:
             return
         root = self.generated_dir / problem_id
@@ -63,7 +89,36 @@ class Catalog:
         for path in root.rglob("*"):
             if path.is_file():
                 files[str(path.relative_to(root))] = path.read_text(encoding="utf-8")
-        self.store.save_bundle(problem_id, files)
+        self.store.save_bundle(problem_id, files, hidden=hidden or problem_id.startswith(HIDDEN_PREFIX))
+
+    def prune_generated(self, *, keep_ids: set[str] | None = None) -> None:
+        keep = set(keep_ids or ())
+        entries: list[tuple[float, str]] = []
+        if self.generated_dir.is_dir():
+            for child in self.generated_dir.iterdir():
+                if child.is_dir() and (child / "problem.json").is_file():
+                    entries.append((child.stat().st_mtime, child.name))
+        if self.store is not None:
+            for problem_id, _hidden, created_at in self.store.list_bundles():
+                if problem_id not in {item[1] for item in entries}:
+                    entries.append((created_at, problem_id))
+        entries.sort()
+        overflow = max(0, len(entries) - MAX_GENERATED_BUNDLES)
+        removed = 0
+        for _stamp, problem_id in entries:
+            if removed >= overflow:
+                break
+            if problem_id in keep:
+                continue
+            self._delete_generated(problem_id)
+            removed += 1
+
+    def _delete_generated(self, problem_id: str) -> None:
+        root = self.generated_dir / problem_id
+        if root.is_dir():
+            shutil.rmtree(root, ignore_errors=True)
+        if self.store is not None:
+            self.store.delete_bundle(problem_id)
 
     def _materialize(self, problem_id: str, files: dict[str, str]) -> None:
         root = self.generated_dir / problem_id
