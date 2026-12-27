@@ -2,17 +2,24 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from htsev.bundle import load_bundle
+from htsev.bundle import load_bundle, write_bundle
 from htsev.generate.pipeline import GenerateRequest, generate_problems
 from htsev.generate.templates import OfflineTemplateGenerator
 from htsev.llm import ScriptedClient
 from htsev.soundness import validate_bundle
 
 
+def test_new_families_are_sound(tmp_path: Path):
+    generator = OfflineTemplateGenerator()
+    for family, seed in (("graph_coloring", 23), ("knapsack", 17), ("hamiltonian_cycle", 11)):
+        problem = generator.generate(family, seed, f"gen-{family}")
+        path = write_bundle(tmp_path, problem.spec, problem.verifier_source, problem.files)
+        report = validate_bundle(load_bundle(path), repeats=1)
+        assert report.ok, report.to_dict()
+
+
 def test_offline_generator_emits_sound_problem(tmp_path: Path):
     problem = OfflineTemplateGenerator().generate("wide_subset_sum", 7, "gen-demo-subset")
-    from htsev.bundle import write_bundle
-
     path = write_bundle(tmp_path, problem.spec, problem.verifier_source, problem.files)
     report = validate_bundle(load_bundle(path), repeats=2)
     assert report.ok, report.to_dict()

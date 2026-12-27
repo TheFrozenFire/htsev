@@ -5,8 +5,20 @@ from htsev.runner import run_verifier
 from htsev.soundness import validate_bundle
 
 
+EXPECTED_SEED_IDS = {
+    "t1-balanced-partition",
+    "t1-hop-sequence",
+    "t2-independent-set",
+    "t2-nonogram",
+    "t2-graph-coloring",
+    "t2-hamiltonian-cycle",
+    "t3-wide-subset-sum",
+    "t3-knapsack",
+}
+
+
 def test_seed_suite_spans_all_tiers(seed_bundles):
-    assert 3 <= len(seed_bundles) <= 5
+    assert {bundle.id for bundle in seed_bundles} == EXPECTED_SEED_IDS
     tiers = {bundle.spec.tier for bundle in seed_bundles}
     assert tiers == {1, 2, 3}
 

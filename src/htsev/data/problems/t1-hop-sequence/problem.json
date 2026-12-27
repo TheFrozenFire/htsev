@@ -4,7 +4,7 @@
   "title": "Constrained hop sequence",
   "tier": 1,
   "category": "search",
-  "prompt": "Find a sequence of 6 distinct integers from 1 to 15 such that:\n- the first value is 2 and the last value is 14;\n- consecutive values differ by at least 4;\n- the values sum to 48;\n- at least two values are prime.\nReturn the sequence in order.",
+  "prompt": "Find a sequence of 6 distinct integers from 1 to 15 such that:\n- the first value is 4 and the last value is 6;\n- consecutive values differ by at least 4;\n- the values sum to 40;\n- at least two values are prime.\nReturn the sequence in order.",
   "solution_format": "JSON object {\"sequence\": [int, ...]} with exactly the required length.",
   "limits": {
     "verifier": {
@@ -23,7 +23,23 @@
     "tags": [
       "sequence",
       "constraints"
-    ]
+    ],
+    "instance": {
+      "length": 6,
+      "start": 4,
+      "end": 6,
+      "min_gap": 4,
+      "target_sum": 40,
+      "domain_max": 15,
+      "primes": [
+        2,
+        3,
+        5,
+        7,
+        11,
+        13
+      ]
+    }
   },
   "soundness": {
     "valid": [

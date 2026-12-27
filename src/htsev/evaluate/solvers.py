@@ -99,12 +99,18 @@ class BaselineSolver:
             if family == "balanced_partition" or bundle.spec.id.startswith("t1-balanced"):
                 payload = _solve_partition(bundle, instance, deadline)
             elif family == "hop_sequence" or bundle.spec.id.startswith("t1-hop"):
-                payload = _solve_sequence(deadline)
+                payload = _solve_sequence(instance, deadline)
             elif family == "independent_set" or bundle.spec.id.startswith("t2-independent"):
                 payload = _greedy_independent_set(instance)
             elif family == "nonogram" or bundle.spec.id.startswith("t2-nonogram"):
                 payload = {"grid": []}
+            elif family == "graph_coloring" or bundle.spec.id.startswith("t2-graph-color"):
+                payload = {"colors": []}
+            elif family == "hamiltonian_cycle" or bundle.spec.id.startswith("t2-hamiltonian"):
+                payload = {"order": []}
             elif family == "wide_subset_sum" or bundle.spec.id.startswith("t3-wide"):
+                payload = {"indices": [0]}
+            elif family == "knapsack" or bundle.spec.id.startswith("t3-knapsack"):
                 payload = {"indices": [0]}
             else:
                 payload = {}
@@ -209,21 +215,27 @@ def _solve_partition(bundle: ProblemBundle, instance: dict[str, Any], deadline: 
     return {"A": [], "B": []}
 
 
-def _solve_sequence(deadline: float) -> dict[str, Any]:
-    primes = {2, 3, 5, 7, 11, 13}
-    domain = list(range(1, 16))
+def _solve_sequence(instance: dict[str, Any], deadline: float) -> dict[str, Any]:
+    primes = set(instance.get("primes") or [2, 3, 5, 7, 11, 13])
+    domain_max = int(instance.get("domain_max") or 15)
+    length = int(instance.get("length") or 6)
+    start = int(instance.get("start") or 2)
+    end = int(instance.get("end") or 14)
+    min_gap = int(instance.get("min_gap") or 4)
+    target_sum = int(instance.get("target_sum") or 48)
+    domain = list(range(1, domain_max + 1))
 
     def bt(path: list[int]) -> list[int] | None:
         if time.perf_counter() > deadline:
             raise TimeoutError
-        if len(path) == 6:
-            if path[-1] == 14 and sum(path) == 48 and sum(1 for x in path if x in primes) >= 2:
+        if len(path) == length:
+            if path[-1] == end and sum(path) == target_sum and sum(1 for x in path if x in primes) >= 2:
                 return list(path)
             return None
         for value in domain:
             if value in path:
                 continue
-            if abs(value - path[-1]) < 4:
+            if abs(value - path[-1]) < min_gap:
                 continue
             path.append(value)
             found = bt(path)
@@ -232,7 +244,7 @@ def _solve_sequence(deadline: float) -> dict[str, Any]:
                 return found
         return None
 
-    found = bt([2])
+    found = bt([start])
     return {"sequence": found or []}
 
 

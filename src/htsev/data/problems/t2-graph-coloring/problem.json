@@ -1,0 +1,261 @@
+{
+  "schema_version": "1.0",
+  "id": "t2-graph-coloring",
+  "title": "Proper 3-coloring",
+  "tier": 2,
+  "category": "combinatorial",
+  "prompt": "The undirected graph has vertices 0..17.\nColor every vertex with a color in {0, 1, 2} so that every edge joins two different colors.\nEdges: [(0, 6), (0, 9), (0, 12), (0, 13), (0, 14), (0, 16), (1, 6), (1, 7), (1, 12), (1, 13), (2, 7), (2, 9), (2, 12), (2, 13), (3, 7), (3, 8), (3, 9), (3, 11), (3, 12), (3, 13), (3, 14), (3, 15), (4, 6), (4, 7), (4, 8), (4, 9), (4, 12), (4, 13), (4, 17), (5, 10), (5, 12), (5, 13), (5, 14), (6, 12), (6, 17), (7, 13), (7, 14), (7, 15), (7, 17), (8, 14), (8, 15), (8, 17), (9, 14), (10, 12), (10, 17), (11, 15), (11, 16), (11, 17)]",
+  "solution_format": "JSON object {\"colors\": [int, ...]} of length 18. colors[i] is the color of vertex i and is 0, 1, or 2.",
+  "limits": {
+    "verifier": {
+      "timeout_seconds": 2.0,
+      "memory_mb": 256
+    },
+    "solver": {
+      "timeout_seconds": 8.0,
+      "memory_mb": 512
+    }
+  },
+  "metadata": {
+    "source": "seed",
+    "family": "graph_coloring",
+    "seed": 23,
+    "tags": [
+      "graph",
+      "coloring"
+    ],
+    "instance": {
+      "n": 18,
+      "k": 3,
+      "edges": [
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          12
+        ],
+        [
+          0,
+          13
+        ],
+        [
+          0,
+          14
+        ],
+        [
+          0,
+          16
+        ],
+        [
+          1,
+          6
+        ],
+        [
+          1,
+          7
+        ],
+        [
+          1,
+          12
+        ],
+        [
+          1,
+          13
+        ],
+        [
+          2,
+          7
+        ],
+        [
+          2,
+          9
+        ],
+        [
+          2,
+          12
+        ],
+        [
+          2,
+          13
+        ],
+        [
+          3,
+          7
+        ],
+        [
+          3,
+          8
+        ],
+        [
+          3,
+          9
+        ],
+        [
+          3,
+          11
+        ],
+        [
+          3,
+          12
+        ],
+        [
+          3,
+          13
+        ],
+        [
+          3,
+          14
+        ],
+        [
+          3,
+          15
+        ],
+        [
+          4,
+          6
+        ],
+        [
+          4,
+          7
+        ],
+        [
+          4,
+          8
+        ],
+        [
+          4,
+          9
+        ],
+        [
+          4,
+          12
+        ],
+        [
+          4,
+          13
+        ],
+        [
+          4,
+          17
+        ],
+        [
+          5,
+          10
+        ],
+        [
+          5,
+          12
+        ],
+        [
+          5,
+          13
+        ],
+        [
+          5,
+          14
+        ],
+        [
+          6,
+          12
+        ],
+        [
+          6,
+          17
+        ],
+        [
+          7,
+          13
+        ],
+        [
+          7,
+          14
+        ],
+        [
+          7,
+          15
+        ],
+        [
+          7,
+          17
+        ],
+        [
+          8,
+          14
+        ],
+        [
+          8,
+          15
+        ],
+        [
+          8,
+          17
+        ],
+        [
+          9,
+          14
+        ],
+        [
+          10,
+          12
+        ],
+        [
+          10,
+          17
+        ],
+        [
+          11,
+          15
+        ],
+        [
+          11,
+          16
+        ],
+        [
+          11,
+          17
+        ]
+      ]
+    }
+  },
+  "soundness": {
+    "valid": [
+      {
+        "id": "canonical",
+        "path": "cases/valid/witness.json",
+        "encoding": "json"
+      }
+    ],
+    "invalid": [
+      {
+        "id": "empty",
+        "path": "cases/invalid/empty.json",
+        "encoding": "json",
+        "kind": "empty"
+      },
+      {
+        "id": "wrong-key",
+        "path": "cases/invalid/malformed.json",
+        "encoding": "json",
+        "kind": "malformed"
+      },
+      {
+        "id": "monochrome-edge",
+        "path": "cases/invalid/near_miss.json",
+        "encoding": "json",
+        "kind": "near_miss"
+      },
+      {
+        "id": "one-color",
+        "path": "cases/invalid/cheat.json",
+        "encoding": "json",
+        "kind": "cheating"
+      }
+    ]
+  }
+}

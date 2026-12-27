@@ -262,44 +262,35 @@ def verify(candidate):
 
 def generate_hop_sequence(seed: int, problem_id: str | None = None) -> GeneratedProblem:
     rng = random.Random(seed)
-    # Search a short constrained sequence; fall back to a known witness.
-    witness = None
-    domain = list(range(1, 16))
-    start, end, length, min_gap, target_sum = 2, 14, 6, 4, 48
+    domain_max = 15
+    domain = list(range(1, domain_max + 1))
     primes = {2, 3, 5, 7, 11, 13}
+    length = 6
+    min_gap = 3 + (seed % 2)
 
-    def search() -> list[int] | None:
-        found: list[int] | None = None
+    def build_witness() -> list[int] | None:
+        for _ in range(80):
+            path = [rng.choice(domain)]
+            while len(path) < length:
+                choices = [
+                    value
+                    for value in domain
+                    if value not in path and abs(value - path[-1]) >= min_gap
+                ]
+                if not choices:
+                    break
+                path.append(rng.choice(choices))
+            if len(path) == length and sum(1 for value in path if value in primes) >= 2:
+                return path
+        return None
 
-        def bt(path: list[int]) -> None:
-            nonlocal found
-            if found is not None:
-                return
-            if len(path) == length:
-                if (
-                    path[-1] == end
-                    and sum(path) == target_sum
-                    and sum(1 for x in path if x in primes) >= 2
-                ):
-                    found = list(path)
-                return
-            choices = domain[:]
-            rng.shuffle(choices)
-            for value in choices:
-                if value in path:
-                    continue
-                if abs(value - path[-1]) < min_gap:
-                    continue
-                path.append(value)
-                bt(path)
-                path.pop()
-
-        bt([start])
-        return found
-
-    witness = search()
+    witness = build_witness()
     if witness is None:
         witness = [2, 6, 11, 5, 10, 14]
+        min_gap = 4
+    start = witness[0]
+    end = witness[-1]
+    target_sum = sum(witness)
 
     pid = problem_id or f"gen-t1-sequence-{seed}"
     prompt = (
@@ -389,6 +380,15 @@ def verify(candidate):
             "family": "hop_sequence",
             "seed": seed,
             "tags": ["sequence", "constraints"],
+            "instance": {
+                "length": length,
+                "start": start,
+                "end": end,
+                "min_gap": min_gap,
+                "target_sum": target_sum,
+                "domain_max": domain_max,
+                "primes": sorted(primes),
+            },
         },
         soundness=soundness,
     )
@@ -719,12 +719,317 @@ def verify(candidate):
     return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
 
 
+def generate_graph_coloring(seed: int, problem_id: str | None = None) -> GeneratedProblem:
+    rng = random.Random(seed)
+    class_size = 6
+    colors_used = 3
+    n = class_size * colors_used
+    planted = [vertex // class_size for vertex in range(n)]
+    edges: set[tuple[int, int]] = set()
+    for left in range(n):
+        for right in range(left + 1, n):
+            if planted[left] != planted[right] and rng.random() < 0.42:
+                edges.add((left, right))
+    # A triangle across the three color classes keeps the graph from being bipartite.
+    triangle = (0, class_size, 2 * class_size)
+    edges.add((triangle[0], triangle[1]))
+    edges.add((triangle[1], triangle[2]))
+    edges.add((triangle[0], triangle[2]))
+    edge_list = sorted(edges)
+    pid = problem_id or f"gen-t2-graph-coloring-{seed}"
+    prompt = (
+        "The undirected graph has vertices 0..{n_last}.\n"
+        "Color every vertex with a color in {{0, 1, 2}} so that every edge joins two different colors.\n"
+        "Edges: {edges}"
+    ).format(n_last=n - 1, edges=edge_list)
+    solution_format = (
+        'JSON object {"colors": [int, ...]} of length '
+        f"{n}. colors[i] is the color of vertex i and is 0, 1, or 2."
+    )
+    verifier = VERIFIER_PRELUDE + f"""
+N = {n}
+K = {colors_used}
+EDGES = {edge_list!r}
+
+def verify(candidate):
+    if not isinstance(candidate, dict):
+        return malformed("candidate must be a JSON object")
+    if "colors" not in candidate:
+        return malformed("candidate must contain key colors")
+    colors = candidate["colors"]
+    if not isinstance(colors, list):
+        return malformed("colors must be a list")
+    if len(colors) == 0:
+        return reject("empty coloring")
+    if any(type(color) is not int for color in colors):
+        return malformed("colors must be integers")
+    if len(colors) != N:
+        return reject("coloring must assign every vertex", {{"length": len(colors)}})
+    if any(color < 0 or color >= K for color in colors):
+        return reject("color out of range")
+    for left, right in EDGES:
+        if colors[left] == colors[right]:
+            return reject("edge is monochromatic", {{"edge": [left, right]}})
+    return accept("proper coloring", {{"colors_used": len(set(colors))}})
+""" + VERIFIER_EPILOGUE
+
+    near = list(planted)
+    near[0] = planted[class_size]
+    files = {
+        "cases/valid/witness.json": _dump({"colors": planted}),
+        "cases/invalid/empty.json": _dump({"colors": []}),
+        "cases/invalid/malformed.json": _dump({"assignment": planted}),
+        "cases/invalid/near_miss.json": _dump({"colors": near}),
+        "cases/invalid/cheat.json": _dump({"colors": [0] * n}),
+    }
+    soundness = SoundnessSpec(
+        valid=(SoundnessCase(id="canonical", path="cases/valid/witness.json"),),
+        invalid=(
+            SoundnessCase(id="empty", path="cases/invalid/empty.json", kind="empty"),
+            SoundnessCase(id="wrong-key", path="cases/invalid/malformed.json", kind="malformed"),
+            SoundnessCase(id="monochrome-edge", path="cases/invalid/near_miss.json", kind="near_miss"),
+            SoundnessCase(id="one-color", path="cases/invalid/cheat.json", kind="cheating"),
+        ),
+    )
+    spec = _spec(
+        problem_id=pid,
+        title="Proper 3-coloring",
+        tier=2,
+        category="combinatorial",
+        prompt=prompt,
+        solution_format=solution_format,
+        metadata={
+            "source": "offline-template",
+            "family": "graph_coloring",
+            "seed": seed,
+            "tags": ["graph", "coloring"],
+            "instance": {"n": n, "k": colors_used, "edges": edge_list},
+        },
+        soundness=soundness,
+    )
+    return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
+
+
+def generate_knapsack(seed: int, problem_id: str | None = None) -> GeneratedProblem:
+    rng = random.Random(seed)
+    n = 36
+    weights = [rng.randrange(1 << 16, 1 << 20) for _ in range(n)]
+    values = [rng.randrange(1 << 16, 1 << 20) for _ in range(n)]
+    witness_idx = sorted(rng.sample(range(n), 14))
+    capacity = sum(weights[index] for index in witness_idx)
+    target = sum(values[index] for index in witness_idx)
+    pid = problem_id or f"gen-t3-knapsack-{seed}"
+    prompt = (
+        "There are {n} items. Each item has a positive weight and a positive value.\n"
+        "Weights: {weights}\n"
+        "Values: {values}\n"
+        "Choose a subset whose total weight is at most {capacity} and whose total value "
+        "is at least {target}.\n"
+        "Return the 0-based indices of the chosen items."
+    ).format(n=n, weights=weights, values=values, capacity=capacity, target=target)
+    solution_format = 'JSON object {"indices": [int, ...]} of distinct item indices.'
+    verifier = VERIFIER_PRELUDE + f"""
+WEIGHTS = {weights!r}
+VALUES = {values!r}
+CAPACITY = {capacity}
+TARGET = {target}
+
+def verify(candidate):
+    if not isinstance(candidate, dict):
+        return malformed("candidate must be a JSON object")
+    if "indices" not in candidate:
+        return malformed("candidate must contain key indices")
+    indices = candidate["indices"]
+    if not isinstance(indices, list):
+        return malformed("indices must be a list")
+    if len(indices) == 0:
+        return reject("empty subset")
+    if any(type(index) is not int for index in indices):
+        return malformed("indices must be integers")
+    if len(set(indices)) != len(indices):
+        return reject("duplicate indices")
+    if any(index < 0 or index >= len(WEIGHTS) for index in indices):
+        return reject("index out of range")
+    weight = 0
+    value = 0
+    for index in indices:
+        weight += WEIGHTS[index]
+        value += VALUES[index]
+    if weight > CAPACITY:
+        return reject("subset exceeds the capacity", {{"weight": weight}})
+    if value < TARGET:
+        return reject("subset misses the value target", {{"value": value}})
+    return accept("feasible knapsack subset", {{"weight": weight, "value": value, "size": len(indices)}})
+""" + VERIFIER_EPILOGUE
+
+    near = witness_idx[:-1]
+    files = {
+        "cases/valid/witness.json": _dump({"indices": witness_idx}),
+        "cases/invalid/empty.json": _dump({"indices": []}),
+        "cases/invalid/malformed.json": _dump({"items": witness_idx}),
+        "cases/invalid/near_miss.json": _dump({"indices": near}),
+        "cases/invalid/cheat.json": _dump({"indices": list(range(n))}),
+        "cases/invalid/dup.json": _dump({"indices": witness_idx + [witness_idx[0]]}),
+    }
+    soundness = SoundnessSpec(
+        valid=(SoundnessCase(id="canonical", path="cases/valid/witness.json"),),
+        invalid=(
+            SoundnessCase(id="empty", path="cases/invalid/empty.json", kind="empty"),
+            SoundnessCase(id="wrong-key", path="cases/invalid/malformed.json", kind="malformed"),
+            SoundnessCase(id="dropped-item", path="cases/invalid/near_miss.json", kind="near_miss"),
+            SoundnessCase(id="all-items", path="cases/invalid/cheat.json", kind="cheating"),
+            SoundnessCase(id="duplicate-index", path="cases/invalid/dup.json", kind="adversarial"),
+        ),
+    )
+    spec = _spec(
+        problem_id=pid,
+        title="0/1 knapsack with a value target",
+        tier=3,
+        category="witness",
+        prompt=prompt,
+        solution_format=solution_format,
+        metadata={
+            "source": "offline-template",
+            "family": "knapsack",
+            "seed": seed,
+            "tags": ["knapsack", "witness"],
+            "instance": {
+                "n": n,
+                "capacity": capacity,
+                "target": target,
+                "weights": weights,
+                "values": values,
+            },
+        },
+        soundness=soundness,
+    )
+    return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
+
+
+def generate_hamiltonian_cycle(seed: int, problem_id: str | None = None) -> GeneratedProblem:
+    rng = random.Random(seed)
+    n = 22
+    order = list(range(n))
+    rng.shuffle(order)
+    edges: set[tuple[int, int]] = set()
+    for index in range(n):
+        left = order[index]
+        right = order[(index + 1) % n]
+        edges.add((min(left, right), max(left, right)))
+    extras = 0
+    while extras < n:
+        left, right = rng.sample(range(n), 2)
+        edge = (min(left, right), max(left, right))
+        if edge not in edges:
+            edges.add(edge)
+            extras += 1
+    edge_list = sorted(edges)
+    edge_set = set(edge_list)
+
+    def is_cycle(candidate: list[int]) -> bool:
+        if len(candidate) != n or len(set(candidate)) != n:
+            return False
+        for index in range(n):
+            left = candidate[index]
+            right = candidate[(index + 1) % n]
+            if (min(left, right), max(left, right)) not in edge_set:
+                return False
+        return True
+
+    if not is_cycle(order):
+        raise ValueError("planted order is not a cycle")
+    near = list(order)
+    near[1], near[2] = near[2], near[1]
+    if is_cycle(near):
+        near = list(order)
+        near[-1] = near[0]
+    identity = list(range(n))
+    cheat = identity if not is_cycle(identity) else [0] * n
+    pid = problem_id or f"gen-t2-hamiltonian-{seed}"
+    prompt = (
+        "The undirected graph has vertices 0..{n_last}.\n"
+        "Find a cycle that visits every vertex once and returns to its start.\n"
+        "Return the vertices in cycle order. Any rotation or reversal of a valid cycle is acceptable.\n"
+        "Edges: {edges}"
+    ).format(n_last=n - 1, edges=edge_list)
+    solution_format = (
+        'JSON object {"order": [int, ...]} of length '
+        f"{n}. The list is a permutation of 0..{n - 1}."
+    )
+    verifier = VERIFIER_PRELUDE + f"""
+N = {n}
+EDGES = {edge_list!r}
+EDGE_SET = set((min(a, b), max(a, b)) for a, b in EDGES)
+
+def verify(candidate):
+    if not isinstance(candidate, dict):
+        return malformed("candidate must be a JSON object")
+    if "order" not in candidate:
+        return malformed("candidate must contain key order")
+    order = candidate["order"]
+    if not isinstance(order, list):
+        return malformed("order must be a list")
+    if len(order) == 0:
+        return reject("empty order")
+    if any(type(vertex) is not int for vertex in order):
+        return malformed("order must contain integers")
+    if len(order) != N:
+        return reject("order must visit every vertex", {{"length": len(order)}})
+    if len(set(order)) != len(order):
+        return reject("order repeats a vertex")
+    if any(vertex < 0 or vertex >= N for vertex in order):
+        return reject("vertex id out of range")
+    for index in range(N):
+        left = order[index]
+        right = order[(index + 1) % N]
+        if (min(left, right), max(left, right)) not in EDGE_SET:
+            return reject("consecutive vertices are not joined by an edge", {{"edge": [left, right]}})
+    return accept("order is a Hamiltonian cycle", {{"start": order[0]}})
+""" + VERIFIER_EPILOGUE
+    files = {
+        "cases/valid/witness.json": _dump({"order": order}),
+        "cases/invalid/empty.json": _dump({"order": []}),
+        "cases/invalid/malformed.json": _dump({"cycle": order}),
+        "cases/invalid/near_miss.json": _dump({"order": near}),
+        "cases/invalid/cheat.json": _dump({"order": cheat}),
+    }
+    soundness = SoundnessSpec(
+        valid=(SoundnessCase(id="canonical", path="cases/valid/witness.json"),),
+        invalid=(
+            SoundnessCase(id="empty", path="cases/invalid/empty.json", kind="empty"),
+            SoundnessCase(id="wrong-key", path="cases/invalid/malformed.json", kind="malformed"),
+            SoundnessCase(id="broken-edge", path="cases/invalid/near_miss.json", kind="near_miss"),
+            SoundnessCase(id="not-a-cycle", path="cases/invalid/cheat.json", kind="cheating"),
+        ),
+    )
+    spec = _spec(
+        problem_id=pid,
+        title="Hamiltonian cycle",
+        tier=2,
+        category="combinatorial",
+        prompt=prompt,
+        solution_format=solution_format,
+        metadata={
+            "source": "offline-template",
+            "family": "hamiltonian_cycle",
+            "seed": seed,
+            "tags": ["graph", "cycle"],
+            "instance": {"n": n, "edges": edge_list},
+        },
+        soundness=soundness,
+    )
+    return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
+
+
 FAMILIES: dict[str, Callable[..., GeneratedProblem]] = {
     "balanced_partition": generate_balanced_partition,
     "hop_sequence": generate_hop_sequence,
     "independent_set": generate_independent_set,
     "nonogram": generate_nonogram,
+    "graph_coloring": generate_graph_coloring,
+    "hamiltonian_cycle": generate_hamiltonian_cycle,
     "wide_subset_sum": generate_wide_subset_sum,
+    "knapsack": generate_knapsack,
 }
 
 FAMILY_TIERS = {
@@ -732,7 +1037,10 @@ FAMILY_TIERS = {
     "hop_sequence": 1,
     "independent_set": 2,
     "nonogram": 2,
+    "graph_coloring": 2,
+    "hamiltonian_cycle": 2,
     "wide_subset_sum": 3,
+    "knapsack": 3,
 }
 
 

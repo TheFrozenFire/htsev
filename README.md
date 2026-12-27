@@ -24,11 +24,11 @@ python -m pip install -e ".[dev]"
 
 | Tier | What the solver faces | What the verifier does |
 | --- | --- | --- |
-| 1 | Natural-language algorithmic or constraint problems that an LLM can translate into a small Python search and execute | Checks the reconstructed witness against the stated constraints |
-| 2 | Intermediate combinatorial, search, or threshold problems where naive scripts are slow or brittle | Checks independence, clues, partitions, or other local constraints |
-| 3 | Hard witness problems (wide subset-sum and similar structured instances) where brute-force code times out | Recomputes the witness predicate in milliseconds |
+| 1 | Natural-language algorithmic or constraint problems that an LLM can translate into a small Python search and execute | Checks the reconstructed witness against the stated constraints. Each hop-sequence draw uses its own endpoints, gap, and sum |
+| 2 | Intermediate combinatorial, search, or threshold problems where naive scripts are slow or brittle | Checks independence, clues, coloring, or other local constraints |
+| 3 | Hard witness problems (wide subset-sum, 0/1 knapsack, and similar structured instances) where brute-force code times out | Recomputes the witness predicate in milliseconds |
 
-The packaged seed suite contains five problems:
+The packaged seed suite contains eight problems:
 
 | ID | Tier | Family |
 | --- | --- | --- |
@@ -36,7 +36,10 @@ The packaged seed suite contains five problems:
 | `t1-hop-sequence` | 1 | Constrained integer sequence |
 | `t2-independent-set` | 2 | Independent set with a size threshold |
 | `t2-nonogram` | 2 | 10×10 nonogram |
+| `t2-graph-coloring` | 2 | Proper 3-coloring of an 18-vertex graph |
+| `t2-hamiltonian-cycle` | 2 | Hamiltonian cycle on 22 vertices |
 | `t3-wide-subset-sum` | 3 | Subset sum over ~50-bit integers |
+| `t3-knapsack` | 3 | 0/1 knapsack, 36 items, value target |
 
 ## Problem bundle format
 
