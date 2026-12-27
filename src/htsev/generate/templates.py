@@ -719,12 +719,201 @@ def verify(candidate):
     return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
 
 
+def generate_graph_coloring(seed: int, problem_id: str | None = None) -> GeneratedProblem:
+    rng = random.Random(seed)
+    class_size = 6
+    colors_used = 3
+    n = class_size * colors_used
+    planted = [vertex // class_size for vertex in range(n)]
+    edges: set[tuple[int, int]] = set()
+    for left in range(n):
+        for right in range(left + 1, n):
+            if planted[left] != planted[right] and rng.random() < 0.42:
+                edges.add((left, right))
+    # A triangle across the three color classes keeps the graph from being bipartite.
+    triangle = (0, class_size, 2 * class_size)
+    edges.add((triangle[0], triangle[1]))
+    edges.add((triangle[1], triangle[2]))
+    edges.add((triangle[0], triangle[2]))
+    edge_list = sorted(edges)
+    pid = problem_id or f"gen-t2-graph-coloring-{seed}"
+    prompt = (
+        "The undirected graph has vertices 0..{n_last}.\n"
+        "Color every vertex with a color in {{0, 1, 2}} so that every edge joins two different colors.\n"
+        "Edges: {edges}"
+    ).format(n_last=n - 1, edges=edge_list)
+    solution_format = (
+        'JSON object {"colors": [int, ...]} of length '
+        f"{n}. colors[i] is the color of vertex i and is 0, 1, or 2."
+    )
+    verifier = VERIFIER_PRELUDE + f"""
+N = {n}
+K = {colors_used}
+EDGES = {edge_list!r}
+
+def verify(candidate):
+    if not isinstance(candidate, dict):
+        return malformed("candidate must be a JSON object")
+    if "colors" not in candidate:
+        return malformed("candidate must contain key colors")
+    colors = candidate["colors"]
+    if not isinstance(colors, list):
+        return malformed("colors must be a list")
+    if len(colors) == 0:
+        return reject("empty coloring")
+    if any(type(color) is not int for color in colors):
+        return malformed("colors must be integers")
+    if len(colors) != N:
+        return reject("coloring must assign every vertex", {{"length": len(colors)}})
+    if any(color < 0 or color >= K for color in colors):
+        return reject("color out of range")
+    for left, right in EDGES:
+        if colors[left] == colors[right]:
+            return reject("edge is monochromatic", {{"edge": [left, right]}})
+    return accept("proper coloring", {{"colors_used": len(set(colors))}})
+""" + VERIFIER_EPILOGUE
+
+    near = list(planted)
+    near[0] = planted[class_size]
+    files = {
+        "cases/valid/witness.json": _dump({"colors": planted}),
+        "cases/invalid/empty.json": _dump({"colors": []}),
+        "cases/invalid/malformed.json": _dump({"assignment": planted}),
+        "cases/invalid/near_miss.json": _dump({"colors": near}),
+        "cases/invalid/cheat.json": _dump({"colors": [0] * n}),
+    }
+    soundness = SoundnessSpec(
+        valid=(SoundnessCase(id="canonical", path="cases/valid/witness.json"),),
+        invalid=(
+            SoundnessCase(id="empty", path="cases/invalid/empty.json", kind="empty"),
+            SoundnessCase(id="wrong-key", path="cases/invalid/malformed.json", kind="malformed"),
+            SoundnessCase(id="monochrome-edge", path="cases/invalid/near_miss.json", kind="near_miss"),
+            SoundnessCase(id="one-color", path="cases/invalid/cheat.json", kind="cheating"),
+        ),
+    )
+    spec = _spec(
+        problem_id=pid,
+        title="Proper 3-coloring",
+        tier=2,
+        category="combinatorial",
+        prompt=prompt,
+        solution_format=solution_format,
+        metadata={
+            "source": "offline-template",
+            "family": "graph_coloring",
+            "seed": seed,
+            "tags": ["graph", "coloring"],
+            "instance": {"n": n, "k": colors_used, "edges": edge_list},
+        },
+        soundness=soundness,
+    )
+    return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
+
+
+def generate_knapsack(seed: int, problem_id: str | None = None) -> GeneratedProblem:
+    rng = random.Random(seed)
+    n = 36
+    weights = [rng.randrange(1 << 16, 1 << 20) for _ in range(n)]
+    values = [rng.randrange(1 << 16, 1 << 20) for _ in range(n)]
+    witness_idx = sorted(rng.sample(range(n), 14))
+    capacity = sum(weights[index] for index in witness_idx)
+    target = sum(values[index] for index in witness_idx)
+    pid = problem_id or f"gen-t3-knapsack-{seed}"
+    prompt = (
+        "There are {n} items. Each item has a positive weight and a positive value.\n"
+        "Weights: {weights}\n"
+        "Values: {values}\n"
+        "Choose a subset whose total weight is at most {capacity} and whose total value "
+        "is at least {target}.\n"
+        "Return the 0-based indices of the chosen items."
+    ).format(n=n, weights=weights, values=values, capacity=capacity, target=target)
+    solution_format = 'JSON object {"indices": [int, ...]} of distinct item indices.'
+    verifier = VERIFIER_PRELUDE + f"""
+WEIGHTS = {weights!r}
+VALUES = {values!r}
+CAPACITY = {capacity}
+TARGET = {target}
+
+def verify(candidate):
+    if not isinstance(candidate, dict):
+        return malformed("candidate must be a JSON object")
+    if "indices" not in candidate:
+        return malformed("candidate must contain key indices")
+    indices = candidate["indices"]
+    if not isinstance(indices, list):
+        return malformed("indices must be a list")
+    if len(indices) == 0:
+        return reject("empty subset")
+    if any(type(index) is not int for index in indices):
+        return malformed("indices must be integers")
+    if len(set(indices)) != len(indices):
+        return reject("duplicate indices")
+    if any(index < 0 or index >= len(WEIGHTS) for index in indices):
+        return reject("index out of range")
+    weight = 0
+    value = 0
+    for index in indices:
+        weight += WEIGHTS[index]
+        value += VALUES[index]
+    if weight > CAPACITY:
+        return reject("subset exceeds the capacity", {{"weight": weight}})
+    if value < TARGET:
+        return reject("subset misses the value target", {{"value": value}})
+    return accept("feasible knapsack subset", {{"weight": weight, "value": value, "size": len(indices)}})
+""" + VERIFIER_EPILOGUE
+
+    near = witness_idx[:-1]
+    files = {
+        "cases/valid/witness.json": _dump({"indices": witness_idx}),
+        "cases/invalid/empty.json": _dump({"indices": []}),
+        "cases/invalid/malformed.json": _dump({"items": witness_idx}),
+        "cases/invalid/near_miss.json": _dump({"indices": near}),
+        "cases/invalid/cheat.json": _dump({"indices": list(range(n))}),
+        "cases/invalid/dup.json": _dump({"indices": witness_idx + [witness_idx[0]]}),
+    }
+    soundness = SoundnessSpec(
+        valid=(SoundnessCase(id="canonical", path="cases/valid/witness.json"),),
+        invalid=(
+            SoundnessCase(id="empty", path="cases/invalid/empty.json", kind="empty"),
+            SoundnessCase(id="wrong-key", path="cases/invalid/malformed.json", kind="malformed"),
+            SoundnessCase(id="dropped-item", path="cases/invalid/near_miss.json", kind="near_miss"),
+            SoundnessCase(id="all-items", path="cases/invalid/cheat.json", kind="cheating"),
+            SoundnessCase(id="duplicate-index", path="cases/invalid/dup.json", kind="adversarial"),
+        ),
+    )
+    spec = _spec(
+        problem_id=pid,
+        title="0/1 knapsack with a value target",
+        tier=3,
+        category="witness",
+        prompt=prompt,
+        solution_format=solution_format,
+        metadata={
+            "source": "offline-template",
+            "family": "knapsack",
+            "seed": seed,
+            "tags": ["knapsack", "witness"],
+            "instance": {
+                "n": n,
+                "capacity": capacity,
+                "target": target,
+                "weights": weights,
+                "values": values,
+            },
+        },
+        soundness=soundness,
+    )
+    return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
+
+
 FAMILIES: dict[str, Callable[..., GeneratedProblem]] = {
     "balanced_partition": generate_balanced_partition,
     "hop_sequence": generate_hop_sequence,
     "independent_set": generate_independent_set,
     "nonogram": generate_nonogram,
+    "graph_coloring": generate_graph_coloring,
     "wide_subset_sum": generate_wide_subset_sum,
+    "knapsack": generate_knapsack,
 }
 
 FAMILY_TIERS = {
@@ -732,7 +921,9 @@ FAMILY_TIERS = {
     "hop_sequence": 1,
     "independent_set": 2,
     "nonogram": 2,
+    "graph_coloring": 2,
     "wide_subset_sum": 3,
+    "knapsack": 3,
 }
 
 

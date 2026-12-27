@@ -104,7 +104,11 @@ class BaselineSolver:
                 payload = _greedy_independent_set(instance)
             elif family == "nonogram" or bundle.spec.id.startswith("t2-nonogram"):
                 payload = {"grid": []}
+            elif family == "graph_coloring" or bundle.spec.id.startswith("t2-graph-color"):
+                payload = {"colors": []}
             elif family == "wide_subset_sum" or bundle.spec.id.startswith("t3-wide"):
+                payload = {"indices": [0]}
+            elif family == "knapsack" or bundle.spec.id.startswith("t3-knapsack"):
                 payload = {"indices": [0]}
             else:
                 payload = {}

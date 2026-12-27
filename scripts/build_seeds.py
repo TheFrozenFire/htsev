@@ -18,7 +18,9 @@ SEEDS = (
     ("hop_sequence", 3, "t1-hop-sequence"),
     ("independent_set", 19, "t2-independent-set"),
     ("nonogram", 5, "t2-nonogram"),
+    ("graph_coloring", 23, "t2-graph-coloring"),
     ("wide_subset_sum", 42, "t3-wide-subset-sum"),
+    ("knapsack", 17, "t3-knapsack"),
 )
 
 

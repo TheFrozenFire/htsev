@@ -1,0 +1,150 @@
+{
+  "schema_version": "1.0",
+  "id": "t3-knapsack",
+  "title": "0/1 knapsack with a value target",
+  "tier": 3,
+  "category": "witness",
+  "prompt": "There are 36 items. Each item has a positive weight and a positive value.\nWeights: [612875, 499822, 911412, 383698, 448920, 369230, 248709, 868857, 804931, 803964, 631961, 759046, 357330, 181049, 1027597, 93781, 326529, 468368, 920320, 848188, 505483, 330179, 967001, 591504, 906886, 398390, 737174, 952975, 783217, 824990, 486634, 209758, 643494, 130749, 212212, 917618]\nValues: [895614, 983371, 271649, 223782, 991224, 805378, 624277, 651576, 906277, 784681, 285747, 412652, 631728, 195035, 990858, 815885, 735338, 138074, 389755, 495110, 151376, 597466, 965983, 562664, 736808, 694621, 214021, 781305, 917193, 494061, 918424, 596188, 1030199, 418258, 84236, 519340]\nChoose a subset whose total weight is at most 8426934 and whose total value is at least 8265772.\nReturn the 0-based indices of the chosen items.",
+  "solution_format": "JSON object {\"indices\": [int, ...]} of distinct item indices.",
+  "limits": {
+    "verifier": {
+      "timeout_seconds": 2.0,
+      "memory_mb": 256
+    },
+    "solver": {
+      "timeout_seconds": 6.0,
+      "memory_mb": 512
+    }
+  },
+  "metadata": {
+    "source": "seed",
+    "family": "knapsack",
+    "seed": 17,
+    "tags": [
+      "knapsack",
+      "witness"
+    ],
+    "instance": {
+      "n": 36,
+      "capacity": 8426934,
+      "target": 8265772,
+      "weights": [
+        612875,
+        499822,
+        911412,
+        383698,
+        448920,
+        369230,
+        248709,
+        868857,
+        804931,
+        803964,
+        631961,
+        759046,
+        357330,
+        181049,
+        1027597,
+        93781,
+        326529,
+        468368,
+        920320,
+        848188,
+        505483,
+        330179,
+        967001,
+        591504,
+        906886,
+        398390,
+        737174,
+        952975,
+        783217,
+        824990,
+        486634,
+        209758,
+        643494,
+        130749,
+        212212,
+        917618
+      ],
+      "values": [
+        895614,
+        983371,
+        271649,
+        223782,
+        991224,
+        805378,
+        624277,
+        651576,
+        906277,
+        784681,
+        285747,
+        412652,
+        631728,
+        195035,
+        990858,
+        815885,
+        735338,
+        138074,
+        389755,
+        495110,
+        151376,
+        597466,
+        965983,
+        562664,
+        736808,
+        694621,
+        214021,
+        781305,
+        917193,
+        494061,
+        918424,
+        596188,
+        1030199,
+        418258,
+        84236,
+        519340
+      ]
+    }
+  },
+  "soundness": {
+    "valid": [
+      {
+        "id": "canonical",
+        "path": "cases/valid/witness.json",
+        "encoding": "json"
+      }
+    ],
+    "invalid": [
+      {
+        "id": "empty",
+        "path": "cases/invalid/empty.json",
+        "encoding": "json",
+        "kind": "empty"
+      },
+      {
+        "id": "wrong-key",
+        "path": "cases/invalid/malformed.json",
+        "encoding": "json",
+        "kind": "malformed"
+      },
+      {
+        "id": "dropped-item",
+        "path": "cases/invalid/near_miss.json",
+        "encoding": "json",
+        "kind": "near_miss"
+      },
+      {
+        "id": "all-items",
+        "path": "cases/invalid/cheat.json",
+        "encoding": "json",
+        "kind": "cheating"
+      },
+      {
+        "id": "duplicate-index",
+        "path": "cases/invalid/dup.json",
+        "encoding": "json",
+        "kind": "adversarial"
+      }
+    ]
+  }
+}
