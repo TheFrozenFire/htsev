@@ -1,0 +1,244 @@
+{
+  "schema_version": "1.0",
+  "id": "t2-hamiltonian-cycle",
+  "title": "Hamiltonian cycle",
+  "tier": 2,
+  "category": "combinatorial",
+  "prompt": "The undirected graph has vertices 0..21.\nFind a cycle that visits every vertex once and returns to its start.\nReturn the vertices in cycle order. Any rotation or reversal of a valid cycle is acceptable.\nEdges: [(0, 4), (0, 9), (0, 13), (0, 14), (0, 15), (0, 16), (0, 21), (1, 2), (1, 6), (1, 18), (2, 9), (2, 12), (2, 17), (2, 18), (2, 21), (3, 9), (3, 12), (3, 14), (3, 15), (4, 20), (5, 6), (5, 12), (5, 19), (6, 16), (6, 18), (7, 8), (7, 10), (7, 16), (7, 19), (8, 10), (8, 12), (8, 13), (9, 10), (9, 20), (10, 14), (11, 13), (11, 18), (14, 17), (14, 20), (15, 20), (16, 19), (17, 21), (19, 20), (19, 21)]",
+  "solution_format": "JSON object {\"order\": [int, ...]} of length 22. The list is a permutation of 0..21.",
+  "limits": {
+    "verifier": {
+      "timeout_seconds": 2.0,
+      "memory_mb": 256
+    },
+    "solver": {
+      "timeout_seconds": 8.0,
+      "memory_mb": 512
+    }
+  },
+  "metadata": {
+    "source": "seed",
+    "family": "hamiltonian_cycle",
+    "seed": 11,
+    "tags": [
+      "graph",
+      "cycle"
+    ],
+    "instance": {
+      "n": 22,
+      "edges": [
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          13
+        ],
+        [
+          0,
+          14
+        ],
+        [
+          0,
+          15
+        ],
+        [
+          0,
+          16
+        ],
+        [
+          0,
+          21
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          6
+        ],
+        [
+          1,
+          18
+        ],
+        [
+          2,
+          9
+        ],
+        [
+          2,
+          12
+        ],
+        [
+          2,
+          17
+        ],
+        [
+          2,
+          18
+        ],
+        [
+          2,
+          21
+        ],
+        [
+          3,
+          9
+        ],
+        [
+          3,
+          12
+        ],
+        [
+          3,
+          14
+        ],
+        [
+          3,
+          15
+        ],
+        [
+          4,
+          20
+        ],
+        [
+          5,
+          6
+        ],
+        [
+          5,
+          12
+        ],
+        [
+          5,
+          19
+        ],
+        [
+          6,
+          16
+        ],
+        [
+          6,
+          18
+        ],
+        [
+          7,
+          8
+        ],
+        [
+          7,
+          10
+        ],
+        [
+          7,
+          16
+        ],
+        [
+          7,
+          19
+        ],
+        [
+          8,
+          10
+        ],
+        [
+          8,
+          12
+        ],
+        [
+          8,
+          13
+        ],
+        [
+          9,
+          10
+        ],
+        [
+          9,
+          20
+        ],
+        [
+          10,
+          14
+        ],
+        [
+          11,
+          13
+        ],
+        [
+          11,
+          18
+        ],
+        [
+          14,
+          17
+        ],
+        [
+          14,
+          20
+        ],
+        [
+          15,
+          20
+        ],
+        [
+          16,
+          19
+        ],
+        [
+          17,
+          21
+        ],
+        [
+          19,
+          20
+        ],
+        [
+          19,
+          21
+        ]
+      ]
+    }
+  },
+  "soundness": {
+    "valid": [
+      {
+        "id": "canonical",
+        "path": "cases/valid/witness.json",
+        "encoding": "json"
+      }
+    ],
+    "invalid": [
+      {
+        "id": "empty",
+        "path": "cases/invalid/empty.json",
+        "encoding": "json",
+        "kind": "empty"
+      },
+      {
+        "id": "wrong-key",
+        "path": "cases/invalid/malformed.json",
+        "encoding": "json",
+        "kind": "malformed"
+      },
+      {
+        "id": "broken-edge",
+        "path": "cases/invalid/near_miss.json",
+        "encoding": "json",
+        "kind": "near_miss"
+      },
+      {
+        "id": "not-a-cycle",
+        "path": "cases/invalid/cheat.json",
+        "encoding": "json",
+        "kind": "cheating"
+      }
+    ]
+  }
+}

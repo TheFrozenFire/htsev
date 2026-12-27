@@ -28,10 +28,10 @@ def main():
 
 
 LENGTH = 6
-START = 2
-END = 14
+START = 4
+END = 6
 MIN_GAP = 4
-TARGET_SUM = 48
+TARGET_SUM = 40
 PRIMES = [2, 3, 5, 7, 11, 13]
 
 def verify(candidate):

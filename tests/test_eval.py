@@ -16,8 +16,8 @@ def test_oracle_solver_passes_seed_suite(seed_bundles):
     )
 
 
-def test_baseline_misses_coloring_and_knapsack(seed_bundles):
-    wanted = {"t2-graph-coloring", "t3-knapsack"}
+def test_baseline_misses_coloring_cycle_and_knapsack(seed_bundles):
+    wanted = {"t2-graph-coloring", "t2-hamiltonian-cycle", "t3-knapsack"}
     bundles = [bundle for bundle in seed_bundles if bundle.id in wanted]
     report = evaluate_suite(bundles, BaselineSolver())
     assert {item.problem_id for item in report.results} == wanted

@@ -11,6 +11,7 @@ EXPECTED_SEED_IDS = {
     "t2-independent-set",
     "t2-nonogram",
     "t2-graph-coloring",
+    "t2-hamiltonian-cycle",
     "t3-wide-subset-sum",
     "t3-knapsack",
 }

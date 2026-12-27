@@ -11,7 +11,7 @@ from htsev.soundness import validate_bundle
 
 def test_new_families_are_sound(tmp_path: Path):
     generator = OfflineTemplateGenerator()
-    for family, seed in (("graph_coloring", 23), ("knapsack", 17)):
+    for family, seed in (("graph_coloring", 23), ("knapsack", 17), ("hamiltonian_cycle", 11)):
         problem = generator.generate(family, seed, f"gen-{family}")
         path = write_bundle(tmp_path, problem.spec, problem.verifier_source, problem.files)
         report = validate_bundle(load_bundle(path), repeats=1)
