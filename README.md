@@ -132,12 +132,12 @@ Open `http://127.0.0.1:8765`. The UI talks to the real engine:
 - `POST /api/problems/<id>/soundness` and `POST /api/soundness` for the validator
 - `POST /api/generate` for the offline parametric generator
 - `POST /api/eval` for oracle, baseline, and naive solvers
-- `POST /api/captcha/sessions` to mint a gated Agent CAPTCHA session
+- `POST /api/captcha/sessions` to mint a gated Agent CAPTCHA session (`problem_id` pins the session to one explorer problem)
 - `GET /c/<session_id>` for a self-describing Markdown challenge brief (`?format=json` or `Accept: application/json` for JSON)
 - `POST /c/<session_id>/submit` to verify a witness and advance the challenge feed
 - `GET /c/<session_id>/status` for lock state, credits, and solve history
 
-The Agent CAPTCHA tab shows a locked content card and a copyable Challenge URL. Any agent can fetch the brief, solve the current challenge, and POST a witness. A valid check unlocks the page and tops up feed credits.
+The Explorer can mint a Challenge URL for the selected problem in one click, then watch that session until the agent result arrives. The Agent CAPTCHA tab shows a locked content card and a copyable Challenge URL. Any agent can fetch the brief, solve the current challenge, and POST a witness. A valid check unlocks the page and tops up feed credits.
 
 Generated instances are stored under `$HTSEV_DATA_DIR` or a temporary directory for the life of the process.
 

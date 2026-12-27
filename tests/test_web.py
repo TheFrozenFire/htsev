@@ -174,3 +174,45 @@ def test_captcha_feed_markdown_json_submit_and_status(web_server: str):
     assert solved_again["ok"] is True
     status, fed = _get(web_server + f"/c/{session_id}/status")
     assert fed["credits"] == 2
+
+
+def test_explorer_challenge_session_pins_problem_and_reports_result(web_server: str):
+    status, created = _post(
+        web_server + "/api/captcha/sessions",
+        {"problem_id": "t3-argon2-pow"},
+    )
+    assert status == 200
+    session_id = created["session_id"]
+    assert created["pinned"] is True
+    assert created["locked"] is True
+    assert created["challenge"]["id"] == "t3-argon2-pow"
+    assert created["last_result"] is None
+    assert "witness" not in json.dumps(created).lower()
+
+    status, markdown = _get(web_server + f"/c/{session_id}")
+    assert status == 200
+    assert "t3-argon2-pow" in markdown
+    assert "nonce" in markdown
+    assert "243" not in markdown
+
+    status, rejected = _post(web_server + f"/c/{session_id}/submit", {"nonce": "0"})
+    assert status == 200
+    assert rejected["ok"] is False
+    status, waiting = _get(web_server + f"/c/{session_id}/status")
+    assert waiting["locked"] is True
+    assert waiting["attempts"] == 1
+    assert waiting["last_result"]["ok"] is False
+    assert waiting["challenge"]["id"] == "t3-argon2-pow"
+
+    status, detail = _get(web_server + "/api/problems/t3-argon2-pow")
+    witness = json.loads(detail["cases"]["valid"][0]["raw"])
+    status, accepted = _post(web_server + f"/c/{session_id}/submit", witness)
+    assert status == 200
+    assert accepted["ok"] is True
+    status, solved = _get(web_server + f"/c/{session_id}/status")
+    assert solved["unlocked"] is True
+    assert solved["credits"] == 1
+    assert solved["attempts"] == 2
+    assert solved["last_result"]["ok"] is True
+    assert solved["challenge"]["id"] == "t3-argon2-pow"
+    assert solved["history"]

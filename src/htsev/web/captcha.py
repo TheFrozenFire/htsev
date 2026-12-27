@@ -28,6 +28,9 @@ class CaptchaSession:
     credits: int = 0
     unlocked: bool = False
     current_problem_id: str = ""
+    pinned: bool = False
+    attempts: int = 0
+    last_result: dict[str, Any] | None = None
     history: list[dict[str, Any]] = field(default_factory=list)
     created_at: float = field(default_factory=time.time)
 
@@ -43,6 +46,9 @@ class CaptchaSession:
             "credits": self.credits,
             "tier": self.tier,
             "family": self.family,
+            "pinned": self.pinned,
+            "attempts": self.attempts,
+            "last_result": dict(self.last_result) if self.last_result else None,
             "challenge": {
                 "id": bundle.id,
                 "title": bundle.spec.title,
@@ -63,20 +69,41 @@ class CaptchaStore:
         self._lock = threading.Lock()
         self._seed = int(time.time()) % 100000
 
-    def create(self, *, tier: int | None = None, family: str | None = None) -> CaptchaSession:
+    def create(
+        self,
+        *,
+        tier: int | None = None,
+        family: str | None = None,
+        problem_id: str | None = None,
+    ) -> CaptchaSession:
+        session_id = secrets.token_urlsafe(12)
+        if problem_id:
+            try:
+                bundle, _source = self.catalog.get(str(problem_id))
+            except FileNotFoundError as exc:
+                raise ApiError(404, f"unknown problem {problem_id}") from exc
+            session = CaptchaSession(
+                session_id=session_id,
+                tier=bundle.spec.tier,
+                family=bundle.spec.metadata.get("family"),
+                current_problem_id=bundle.id,
+                pinned=True,
+            )
+            with self._lock:
+                self._sessions[session_id] = session
+            return session
         if family is not None and family not in FAMILY_TIERS:
             raise ApiError(400, f"unknown family {family}")
         if tier is not None and tier not in (1, 2, 3):
             raise ApiError(400, "tier must be 1, 2, or 3")
         if family and tier and FAMILY_TIERS[family] != tier:
             raise ApiError(400, "family does not belong to the selected tier")
-        session_id = secrets.token_urlsafe(12)
-        problem_id = self._mint_challenge(tier=tier, family=family)
+        minted_id = self._mint_challenge(tier=tier, family=family)
         session = CaptchaSession(
             session_id=session_id,
             tier=tier,
             family=family,
-            current_problem_id=problem_id,
+            current_problem_id=minted_id,
         )
         with self._lock:
             self._sessions[session_id] = session
@@ -108,12 +135,30 @@ class CaptchaStore:
             "problem_id": bundle.id,
             "session_id": session.session_id,
         }
+        snapshot = {
+            "ok": result["ok"],
+            "code": result["code"],
+            "reason": result["reason"],
+            "metrics": result["metrics"],
+            "latency_ms": result["latency_ms"],
+            "problem_id": bundle.id,
+            "title": bundle.spec.title,
+        }
         if not result["ok"]:
-            result["unlocked"] = session.unlocked
-            result["credits"] = session.credits
+            with self._lock:
+                session.attempts += 1
+                session.last_result = snapshot
+                unlocked = session.unlocked
+                credits = session.credits
+                attempts = session.attempts
+            result["unlocked"] = unlocked
+            result["credits"] = credits
+            result["attempts"] = attempts
             return result
 
         with self._lock:
+            session.attempts += 1
+            session.last_result = snapshot
             session.credits += 1
             session.unlocked = True
             session.history.append(
@@ -124,10 +169,14 @@ class CaptchaStore:
                     "solved_at": time.time(),
                 }
             )
-            next_id = self._mint_challenge(tier=session.tier, family=session.family)
-            session.current_problem_id = next_id
+            if session.pinned:
+                next_id = session.current_problem_id
+            else:
+                next_id = self._mint_challenge(tier=session.tier, family=session.family)
+                session.current_problem_id = next_id
         result["unlocked"] = True
         result["credits"] = session.credits
+        result["attempts"] = session.attempts
         result["next_problem_id"] = next_id
         return result
 
