@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 from typing import Any
 
 from htsev.bundle import read_case
@@ -249,11 +250,6 @@ def handle_captcha_issue(store: ChallengeStore, payload: Any) -> dict[str, Any]:
     body = _require_object(payload)
     family = body.get("family")
     tier = body.get("tier")
-    seed = body.get("seed", 1)
-    try:
-        seed = int(seed)
-    except (TypeError, ValueError) as exc:
-        raise ApiError(400, "seed must be an integer") from exc
     if family is not None:
         family = str(family)
     if tier is not None:
@@ -261,6 +257,8 @@ def handle_captcha_issue(store: ChallengeStore, payload: Any) -> dict[str, Any]:
             tier = int(tier)
         except (TypeError, ValueError) as exc:
             raise ApiError(400, "tier must be 1, 2, or 3") from exc
+    # The templates are deterministic. A client-supplied seed would recreate the witness.
+    seed = secrets.randbits(128)
     try:
         record = store.issue(family=family, tier=tier, seed=seed)
     except CaptchaError as exc:

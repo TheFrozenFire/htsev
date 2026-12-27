@@ -18,6 +18,9 @@ def test_issue_hides_witness_and_submit_grades_it(tmp_path: Path):
     encoded = json.dumps(public)
     witness = _witness_text(store, record.challenge_id)
     assert "verifier_source" not in encoded
+    assert "seed" not in public
+    on_disk = json.loads((tmp_path / record.challenge_id / "challenge.json").read_text(encoding="utf-8"))
+    assert "seed" in on_disk
     assert "cases" not in public["problem"]
     assert witness.strip() not in encoded
     assert public["problem"]["prompt"]

@@ -243,7 +243,12 @@ def build_parser() -> argparse.ArgumentParser:
     captcha_issue = captcha_sub.add_parser("issue", help="Mint a challenge with no witness attached")
     captcha_issue.add_argument("--family", choices=sorted(FAMILIES))
     captcha_issue.add_argument("--tier", type=int, choices=[1, 2, 3])
-    captcha_issue.add_argument("--seed", type=int, default=1)
+    captcha_issue.add_argument(
+        "--seed",
+        type=int,
+        default=1,
+        help="Local reproducible seed. Not used by the HTTP feed.",
+    )
     captcha_issue.add_argument("--store", help="Challenge directory (default: ./htsev-captcha)")
     captcha_issue.add_argument("--json", action="store_true")
     captcha_issue.set_defaults(func=cmd_captcha_issue)

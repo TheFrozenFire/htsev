@@ -10,7 +10,7 @@ const state = {
   busy: false,
   playgroundProblemId: null,
   captcha: null,
-  captchaForm: { tier: "", family: "", seed: null },
+  captchaForm: { tier: "", family: "" },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -304,9 +304,6 @@ function renderGenerate() {
 }
 
 function renderCaptcha() {
-  if (state.captchaForm.seed == null) {
-    state.captchaForm.seed = Math.floor(Math.random() * 100000);
-  }
   const families = (state.meta?.families || []).map((family) =>
     `<option value="${escapeHtml(family.id)}" ${state.captchaForm.family === family.id ? "selected" : ""}>Tier ${escapeHtml(family.tier)} · ${escapeHtml(family.id)}</option>`
   ).join("");
@@ -316,7 +313,7 @@ function renderCaptcha() {
     <div class="hero">
       <div>
         <h2>Agent CAPTCHA</h2>
-        <p>Issue a fresh problem. The feed returns the prompt and the witness format. It does not return the known witness or the verifier source. Submit a witness and the isolated checker grades it.</p>
+        <p>Issue a fresh problem. The feed returns the prompt and the witness format. It does not return the known witness, the verifier source, or the generator seed. Submit a witness and the isolated checker grades it.</p>
       </div>
     </div>
     <article class="panel stack">
@@ -333,9 +330,6 @@ function renderCaptcha() {
           <option value="" ${state.captchaForm.family === "" ? "selected" : ""}>Match tier / seed</option>
           ${families}
         </select>
-      </label>
-      <label>Seed
-        <input id="captcha-seed" type="number" value="${escapeHtml(state.captchaForm.seed)}" />
       </label>
       <button class="btn primary" id="captcha-issue">Issue challenge</button>
     </article>
@@ -533,11 +527,9 @@ async function runGenerate() {
 function readCaptchaForm() {
   const tier = $("captcha-tier");
   const family = $("captcha-family");
-  const seed = $("captcha-seed");
   const candidate = $("captcha-candidate");
   if (tier) state.captchaForm.tier = tier.value;
   if (family) state.captchaForm.family = family.value;
-  if (seed && seed.value !== "") state.captchaForm.seed = Number(seed.value);
   if (candidate && state.captcha) state.captcha.candidate = candidate.value;
 }
 
@@ -545,7 +537,7 @@ async function runCaptchaIssue() {
   readCaptchaForm();
   setBusy(true);
   try {
-    const body = { seed: Number(state.captchaForm.seed) };
+    const body = {};
     if (state.captchaForm.tier) body.tier = Number(state.captchaForm.tier);
     if (state.captchaForm.family) body.family = state.captchaForm.family;
     const data = await api("/api/captcha", { method: "POST", body: JSON.stringify(body) });
@@ -633,13 +625,13 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("input", (event) => {
-  if (event.target.id === "captcha-seed" || event.target.id === "captcha-candidate") {
+  if (event.target.id === "captcha-candidate") {
     readCaptchaForm();
   }
 });
 
 document.addEventListener("change", (event) => {
-  if (event.target.id === "captcha-tier" || event.target.id === "captcha-family" || event.target.id === "captcha-seed") {
+  if (event.target.id === "captcha-tier" || event.target.id === "captcha-family") {
     readCaptchaForm();
   }
 });

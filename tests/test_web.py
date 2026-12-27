@@ -123,13 +123,20 @@ def test_generate_and_eval_endpoints(web_server: str):
 def test_captcha_feed_hides_witness(web_server: str):
     status, issued = _post(
         web_server + "/api/captcha",
-        {"family": "hop_sequence", "tier": 1, "seed": 9},
+        {"family": "balanced_partition", "tier": 1, "seed": 9},
     )
     assert status == 200
     challenge_id = issued["challenge_id"]
     encoded = json.dumps(issued)
     assert "verifier_source" not in encoded
+    assert "seed" not in issued
     assert "cases" not in issued["problem"]
+    status, again = _post(
+        web_server + "/api/captcha",
+        {"family": "balanced_partition", "tier": 1, "seed": 9},
+    )
+    assert status == 200
+    assert again["problem"]["prompt"] != issued["problem"]["prompt"]
     assert issued["problem"]["prompt"]
     assert issued["accepted"] is False
 

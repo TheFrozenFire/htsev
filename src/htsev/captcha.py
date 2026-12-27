@@ -140,7 +140,6 @@ class ChallengeStore:
             "accepted": record.accepted,
             "family": record.family,
             "tier": record.tier,
-            "seed": record.seed,
             "problem": public_problem(bundle),
         }
 

@@ -95,7 +95,7 @@ htsev eval --solver naive --out eval-out
 
 ## Agent CAPTCHA feed
 
-`htsev captcha` mints a fresh offline problem and grades a witness against its verifier. The public payload is the prompt, the witness format, the resource limits, and the instance data. It does not include the known witness, the verifier source, or the soundness cases. Those files stay in the challenge directory.
+`htsev captcha` mints a fresh offline problem and grades a witness against its verifier. The public payload is the prompt, the witness format, the resource limits, and the instance data. It does not include the known witness, the verifier source, the soundness cases, or the generator seed. The templates are deterministic, so publishing the seed would rebuild the witness. The seed stays in `challenge.json` on disk. The HTTP feed picks that seed itself and ignores any seed in the request. The CLI `--seed` flag is only for a local reproducible challenge.
 
 ```bash
 htsev captcha issue --family hop_sequence --seed 3 --json
@@ -105,7 +105,7 @@ htsev captcha submit c0123456789abcdef --candidate witness.json
 
 The default store is `./htsev-captcha`. The web app exposes the same feed:
 
-- `POST /api/captcha` with `{family, tier, seed}` issues a challenge
+- `POST /api/captcha` with `{family, tier}` issues a challenge. The server chooses the seed.
 - `GET /api/captcha/<id>` returns the public view
 - `POST /api/captcha/<id>/submit` with `{candidate}` runs the isolated verifier
 
