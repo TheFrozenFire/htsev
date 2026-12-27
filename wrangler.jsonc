@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "htsev",
+  "account_id": "b22e0cb476976048f1f91cf0ef29ca63",
   "main": "src/entry.py",
   "compatibility_date": "2026-12-27",
   "compatibility_flags": ["python_workers"],
