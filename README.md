@@ -1,5 +1,7 @@
 # Hard to Solve, Easy to Verify
 
+[![test](https://github.com/TheFrozenFire/htsev/actions/workflows/test.yml/badge.svg)](https://github.com/TheFrozenFire/htsev/actions/workflows/test.yml)
+
 `htsev` is a Python library and CLI for problems that are **hard to solve** and **easy to verify**. A solver must produce a witness; a small deterministic checker decides whether that witness is valid. Checking stays cheap even when search is expensive.
 
 The project focuses on that solve-vs-verify asymmetry:
