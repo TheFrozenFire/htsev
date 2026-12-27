@@ -1,0 +1,6 @@
+"""Publish/runtime entry point for the htsev web app."""
+
+from htsev.web.server import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

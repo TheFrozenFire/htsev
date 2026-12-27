@@ -1,0 +1,167 @@
+{
+  "schema_version": "1.0",
+  "id": "t2-nonogram",
+  "title": "Ten-by-ten nonogram",
+  "tier": 2,
+  "category": "constraint",
+  "prompt": "Solve the 10x10 nonogram. A 1 is a filled cell and a 0 is empty.\nRow clues: [[2], [3, 3], [1, 1, 2, 2], [1, 1], [6, 1], [2, 1, 1, 1], [1, 1, 3], [1, 2, 1], [1, 2, 1], [5, 1]]\nColumn clues: [[1, 1], [2, 2, 1], [1, 2, 1, 2], [2, 1, 1], [6], [1, 1, 3], [5, 1], [2, 2], [2, 1, 4], [1, 1]]\nReturn the filled grid.",
+  "solution_format": "JSON object {\"grid\": [[0|1, ...], ...]} with 10 rows and 10 columns.",
+  "limits": {
+    "verifier": {
+      "timeout_seconds": 2.0,
+      "memory_mb": 256
+    },
+    "solver": {
+      "timeout_seconds": 8.0,
+      "memory_mb": 512
+    }
+  },
+  "metadata": {
+    "source": "seed",
+    "family": "nonogram",
+    "seed": 5,
+    "tags": [
+      "nonogram",
+      "puzzle"
+    ],
+    "instance": {
+      "size": 10,
+      "row_clues": [
+        [
+          2
+        ],
+        [
+          3,
+          3
+        ],
+        [
+          1,
+          1,
+          2,
+          2
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          6,
+          1
+        ],
+        [
+          2,
+          1,
+          1,
+          1
+        ],
+        [
+          1,
+          1,
+          3
+        ],
+        [
+          1,
+          2,
+          1
+        ],
+        [
+          1,
+          2,
+          1
+        ],
+        [
+          5,
+          1
+        ]
+      ],
+      "col_clues": [
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          2,
+          1
+        ],
+        [
+          1,
+          2,
+          1,
+          2
+        ],
+        [
+          2,
+          1,
+          1
+        ],
+        [
+          6
+        ],
+        [
+          1,
+          1,
+          3
+        ],
+        [
+          5,
+          1
+        ],
+        [
+          2,
+          2
+        ],
+        [
+          2,
+          1,
+          4
+        ],
+        [
+          1,
+          1
+        ]
+      ]
+    }
+  },
+  "soundness": {
+    "valid": [
+      {
+        "id": "canonical",
+        "path": "cases/valid/witness.json",
+        "encoding": "json"
+      }
+    ],
+    "invalid": [
+      {
+        "id": "empty",
+        "path": "cases/invalid/empty.json",
+        "encoding": "json",
+        "kind": "empty"
+      },
+      {
+        "id": "wrong-key",
+        "path": "cases/invalid/malformed.json",
+        "encoding": "json",
+        "kind": "malformed"
+      },
+      {
+        "id": "flipped-cell",
+        "path": "cases/invalid/near_miss.json",
+        "encoding": "json",
+        "kind": "near_miss"
+      },
+      {
+        "id": "all-empty-grid",
+        "path": "cases/invalid/cheat.json",
+        "encoding": "json",
+        "kind": "cheating"
+      },
+      {
+        "id": "string-rows",
+        "path": "cases/invalid/wrong_type.json",
+        "encoding": "json",
+        "kind": "wrong_type"
+      }
+    ]
+  }
+}

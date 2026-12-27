@@ -1,0 +1,85 @@
+{
+  "schema_version": "1.0",
+  "id": "t1-balanced-partition",
+  "title": "Balanced partition with side constraints",
+  "tier": 1,
+  "category": "constraint",
+  "prompt": "Partition the integers [7, 10, 11, 13, 18, 24, 26, 32, 37, 38] into two sets A and B such that:\n- every number appears in exactly one set;\n- A and B have the same cardinality;\n- |sum(A) - sum(B)| <= 1;\n- A contains 13;\n- B contains 26.\nReturn the two sets.",
+  "solution_format": "JSON object {\"A\": [int, ...], \"B\": [int, ...]}. Each list is a set of distinct integers from the instance.",
+  "limits": {
+    "verifier": {
+      "timeout_seconds": 2.0,
+      "memory_mb": 256
+    },
+    "solver": {
+      "timeout_seconds": 10.0,
+      "memory_mb": 512
+    }
+  },
+  "metadata": {
+    "source": "seed",
+    "family": "balanced_partition",
+    "seed": 11,
+    "tags": [
+      "partition",
+      "sums"
+    ],
+    "instance": {
+      "numbers": [
+        7,
+        10,
+        11,
+        13,
+        18,
+        24,
+        26,
+        32,
+        37,
+        38
+      ],
+      "must_a": 13,
+      "must_b": 26
+    }
+  },
+  "soundness": {
+    "valid": [
+      {
+        "id": "canonical",
+        "path": "cases/valid/witness.json",
+        "encoding": "json"
+      }
+    ],
+    "invalid": [
+      {
+        "id": "empty",
+        "path": "cases/invalid/empty.json",
+        "encoding": "json",
+        "kind": "empty"
+      },
+      {
+        "id": "wrong-keys",
+        "path": "cases/invalid/malformed.json",
+        "encoding": "json",
+        "kind": "malformed"
+      },
+      {
+        "id": "near-miss-swap",
+        "path": "cases/invalid/near_miss.json",
+        "encoding": "json",
+        "kind": "near_miss"
+      },
+      {
+        "id": "all-in-a",
+        "path": "cases/invalid/cheat.json",
+        "encoding": "json",
+        "kind": "cheating"
+      },
+      {
+        "id": "plain-text",
+        "path": "cases/invalid/not_json.txt",
+        "encoding": "raw",
+        "kind": "malformed"
+      }
+    ]
+  }
+}

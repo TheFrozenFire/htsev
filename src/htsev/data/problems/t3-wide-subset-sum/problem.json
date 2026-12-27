@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "id": "t3-wide-subset-sum",
+  "title": "Wide-integer subset sum",
+  "tier": 3,
+  "category": "witness",
+  "prompt": "The multiset contains 40 positive integers, each about 50 bits wide:\n[688297025304989, 838670855197271, 720056520824542, 678350297850025, 598733138104729, 668438773156462, 824900947847307, 1035287027337462, 1068713364081632, 876167269326252, 742710680628157, 1038770903794554, 875805422561398, 805371460288816, 678026457845625, 990707619606801, 967123971237783, 950209319625747, 860774168644099, 611873097512319, 1080217473889232, 703492176363141, 651668423680275, 893037740984561, 970116554085057, 779448849619391, 641263118242288, 990930993363664, 1073442370176825, 746080335930433, 962950437547528, 643341639591339, 838582611217876, 1083406202224367, 866884943871479, 810213612732985, 928059473715503, 625930391776825, 1014618659063804, 637468785945246]\nFind a subset that sums exactly to 15949026040926518.\nReturn the 0-based indices of the chosen elements.",
+  "solution_format": "JSON object {\"indices\": [int, ...]} of distinct indices into the value list.",
+  "limits": {
+    "verifier": {
+      "timeout_seconds": 2.0,
+      "memory_mb": 256
+    },
+    "solver": {
+      "timeout_seconds": 6.0,
+      "memory_mb": 512
+    }
+  },
+  "metadata": {
+    "source": "seed",
+    "family": "wide_subset_sum",
+    "seed": 42,
+    "tags": [
+      "subset-sum",
+      "witness"
+    ],
+    "instance": {
+      "n": 40,
+      "target": "15949026040926518"
+    }
+  },
+  "soundness": {
+    "valid": [
+      {
+        "id": "canonical",
+        "path": "cases/valid/witness.json",
+        "encoding": "json"
+      }
+    ],
+    "invalid": [
+      {
+        "id": "empty",
+        "path": "cases/invalid/empty.json",
+        "encoding": "json",
+        "kind": "empty"
+      },
+      {
+        "id": "wrong-key",
+        "path": "cases/invalid/malformed.json",
+        "encoding": "json",
+        "kind": "malformed"
+      },
+      {
+        "id": "swapped-index",
+        "path": "cases/invalid/near_miss.json",
+        "encoding": "json",
+        "kind": "near_miss"
+      },
+      {
+        "id": "all-indices",
+        "path": "cases/invalid/cheat.json",
+        "encoding": "json",
+        "kind": "cheating"
+      },
+      {
+        "id": "duplicate-index",
+        "path": "cases/invalid/dup.json",
+        "encoding": "json",
+        "kind": "adversarial"
+      }
+    ]
+  }
+}

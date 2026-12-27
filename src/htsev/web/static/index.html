@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>htsev — Hard to Solve, Easy to Verify</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Fraunces:opsz,wght@9..144,560;9..144,640&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="mark" aria-hidden="true"></span>
+          <div>
+            <p class="eyebrow">benchmark instrument</p>
+            <h1>htsev</h1>
+          </div>
+        </div>
+        <p class="tagline">Hard to solve. Easy to verify. Every check on this page runs the real Python engine.</p>
+        <nav class="tabs" aria-label="Primary">
+          <button class="tab is-active" data-view="explore">Explorer</button>
+          <button class="tab" data-view="playground">Playground</button>
+          <button class="tab" data-view="soundness">Soundness</button>
+          <button class="tab" data-view="generate">Generate</button>
+          <button class="tab" data-view="eval">Eval</button>
+        </nav>
+      </header>
+
+      <div class="workspace">
+        <aside class="rail">
+          <div class="rail-head">
+            <h2>Problems</h2>
+            <p id="suite-count">Loading suite…</p>
+          </div>
+          <div class="filters">
+            <label>
+              Tier
+              <select id="filter-tier">
+                <option value="">All tiers</option>
+                <option value="1">Tier 1</option>
+                <option value="2">Tier 2</option>
+                <option value="3">Tier 3</option>
+              </select>
+            </label>
+            <label>
+              Category
+              <select id="filter-category">
+                <option value="">All categories</option>
+              </select>
+            </label>
+          </div>
+          <div id="problem-list" class="problem-list" role="listbox" aria-label="Problem list"></div>
+        </aside>
+
+        <main class="stage">
+          <section id="view-explore" class="view is-active"></section>
+          <section id="view-playground" class="view"></section>
+          <section id="view-soundness" class="view"></section>
+          <section id="view-generate" class="view"></section>
+          <section id="view-eval" class="view"></section>
+        </main>
+      </div>
+    </div>
+    <div id="toast" class="toast" hidden></div>
+    <script src="/app.js"></script>
+  </body>
+</html>
