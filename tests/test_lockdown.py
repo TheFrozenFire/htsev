@@ -44,7 +44,7 @@ def test_captcha_ids_are_unguessable_and_hidden(tmp_path: Path):
     assert challenge_id.startswith("cap-")
     assert "seed" not in json.dumps(created)
     status, listed, _ = _handle(app, "GET", "/api/problems")
-    assert all(item["id"] != challenge_id for item in listed["problems"])
+    assert status == 404
     status, detail, _ = _handle(app, "GET", f"/api/problems/{challenge_id}")
     assert status == 404
     bundle, _source = app.catalog.get(challenge_id, include_hidden=True)
@@ -52,22 +52,15 @@ def test_captcha_ids_are_unguessable_and_hidden(tmp_path: Path):
 
 
 def test_rate_limit_returns_429(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("HTSEV_RATE_LIMIT_VERIFY", "1")
-    monkeypatch.setenv("HTSEV_RATE_WINDOW_VERIFY", "60")
+    monkeypatch.setenv("HTSEV_RATE_LIMIT_SUBMIT", "1")
+    monkeypatch.setenv("HTSEV_RATE_WINDOW_SUBMIT", "60")
     app = ShowcaseApp(generated_dir=tmp_path / "generated", store=DurableStore(sqlite_path=tmp_path / "rate.db"))
-    status, _payload, _ = _handle(
-        app,
-        "POST",
-        "/api/problems/t1-hop-sequence/verify",
-        {"candidate": "{}"},
-    )
+    status, created, _ = _handle(app, "POST", "/api/captcha/sessions", {"tier": 1, "family": "hop_sequence"})
     assert status == 200
-    status, payload, extra = _handle(
-        app,
-        "POST",
-        "/api/problems/t1-hop-sequence/verify",
-        {"candidate": "{}"},
-    )
+    session_id = created["session_id"]
+    status, _payload, _ = _handle(app, "POST", f"/c/{session_id}/submit", {"sequence": []})
+    assert status == 200
+    status, payload, extra = _handle(app, "POST", f"/c/{session_id}/submit", {"sequence": []})
     assert status == 429
     assert payload["error"] == "rate limit exceeded"
     assert extra["Retry-After"]
@@ -91,10 +84,18 @@ def test_session_ttl_expires(tmp_path: Path):
 def test_generated_bundle_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("htsev.web.catalog.MAX_GENERATED_BUNDLES", 2)
     app = ShowcaseApp(generated_dir=tmp_path / "generated", store=DurableStore(sqlite_path=tmp_path / "cap.db"))
-    for seed in (11, 12, 13):
-        status, generated, _ = _handle(app, "POST", "/api/generate", {"family": "hop_sequence", "seed": seed})
+    session_ids = []
+    for _ in range(3):
+        status, created, _ = _handle(app, "POST", "/api/captcha/sessions", {"tier": 1, "family": "hop_sequence"})
         assert status == 200
-        assert generated["ok"] is True
+        assert created["challenge"]["id"].startswith("cap-")
+        session_ids.append(created["session_id"])
+    for session_id in session_ids:
+        record = app.store.load_session(session_id)
+        assert record is not None
+        record["created_at"] = time.time() - 10_000
+        app.store.save_session(record)
+    app.captcha._cleanup()
     remaining = [path.name for path in (tmp_path / "generated").iterdir() if path.is_dir()]
     assert len(remaining) <= 2
 
