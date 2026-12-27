@@ -9,15 +9,22 @@ from typing import Any
 
 from htsev.bundle import ProblemBundle, default_suite_dir, load_bundle, load_suite, read_case
 from htsev.schema import SchemaError
+from htsev.web.store import DurableStore
 
 PROBLEM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
 
 
 class Catalog:
-    def __init__(self, generated_dir: Path, seed_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        generated_dir: Path,
+        seed_dir: Path | None = None,
+        store: DurableStore | None = None,
+    ) -> None:
         self.seed_dir = (seed_dir or default_suite_dir()).resolve()
         self.generated_dir = generated_dir.resolve()
         self.generated_dir.mkdir(parents=True, exist_ok=True)
+        self.store = store
         self._lock = threading.Lock()
 
     def list_bundles(self) -> list[tuple[ProblemBundle, str]]:
@@ -37,9 +44,36 @@ class Catalog:
         if seed_path.is_dir():
             return load_bundle(seed_path), "seed"
         generated_path = self.generated_dir / problem_id
-        if generated_path.is_dir():
+        if generated_path.is_dir() and (generated_path / "problem.json").is_file():
             return load_bundle(generated_path), "generated"
+        if self.store is not None:
+            files = self.store.load_bundle(problem_id)
+            if files:
+                self._materialize(problem_id, files)
+                return load_bundle(generated_path), "generated"
         raise FileNotFoundError(problem_id)
+
+    def persist_generated(self, problem_id: str) -> None:
+        if self.store is None:
+            return
+        root = self.generated_dir / problem_id
+        if not root.is_dir():
+            return
+        files: dict[str, str] = {}
+        for path in root.rglob("*"):
+            if path.is_file():
+                files[str(path.relative_to(root))] = path.read_text(encoding="utf-8")
+        self.store.save_bundle(problem_id, files)
+
+    def _materialize(self, problem_id: str, files: dict[str, str]) -> None:
+        root = self.generated_dir / problem_id
+        root.mkdir(parents=True, exist_ok=True)
+        for relative, content in files.items():
+            target = (root / relative).resolve()
+            if root.resolve() not in target.parents and target != root.resolve():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
 
     def unique_id(self, preferred: str) -> str:
         base = preferred if PROBLEM_ID_RE.match(preferred) else "generated-problem"

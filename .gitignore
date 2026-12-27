@@ -13,5 +13,9 @@ htmlcov/
 eval-out/
 generated/
 var/
+.htsev/
+*.db
+*.db-wal
+*.db-shm
 .mypy_cache/
 .ruff_cache/

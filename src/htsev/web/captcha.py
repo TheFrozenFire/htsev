@@ -16,6 +16,7 @@ from htsev.generate.templates import FAMILY_TIERS, families_for_tier
 from htsev.runner import run_verifier
 from htsev.web.api import ApiError
 from htsev.web.catalog import Catalog
+from htsev.web.store import DurableStore
 
 SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 
@@ -33,6 +34,37 @@ class CaptchaSession:
     last_result: dict[str, Any] | None = None
     history: list[dict[str, Any]] = field(default_factory=list)
     created_at: float = field(default_factory=time.time)
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            "session_id": self.session_id,
+            "tier": self.tier,
+            "family": self.family,
+            "credits": self.credits,
+            "unlocked": self.unlocked,
+            "current_problem_id": self.current_problem_id,
+            "pinned": self.pinned,
+            "attempts": self.attempts,
+            "last_result": dict(self.last_result) if self.last_result else None,
+            "history": list(self.history),
+            "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_record(cls, payload: dict[str, Any]) -> CaptchaSession:
+        return cls(
+            session_id=str(payload["session_id"]),
+            tier=payload.get("tier"),
+            family=payload.get("family"),
+            credits=int(payload.get("credits") or 0),
+            unlocked=bool(payload.get("unlocked")),
+            current_problem_id=str(payload.get("current_problem_id") or ""),
+            pinned=bool(payload.get("pinned")),
+            attempts=int(payload.get("attempts") or 0),
+            last_result=payload.get("last_result"),
+            history=list(payload.get("history") or []),
+            created_at=float(payload.get("created_at") or time.time()),
+        )
 
     def to_status(self, catalog: Catalog) -> dict[str, Any]:
         try:
@@ -63,11 +95,17 @@ class CaptchaSession:
 
 
 class CaptchaStore:
-    def __init__(self, catalog: Catalog) -> None:
+    def __init__(self, catalog: Catalog, store: DurableStore | None = None) -> None:
         self.catalog = catalog
+        self.store = store
         self._sessions: dict[str, CaptchaSession] = {}
         self._lock = threading.Lock()
         self._seed = int(time.time()) % 100000
+
+    def _save(self, session: CaptchaSession) -> None:
+        self._sessions[session.session_id] = session
+        if self.store is not None:
+            self.store.save_session(session.to_record())
 
     def create(
         self,
@@ -90,7 +128,7 @@ class CaptchaStore:
                 pinned=True,
             )
             with self._lock:
-                self._sessions[session_id] = session
+                self._save(session)
             return session
         if family is not None and family not in FAMILY_TIERS:
             raise ApiError(400, f"unknown family {family}")
@@ -106,13 +144,20 @@ class CaptchaStore:
             current_problem_id=minted_id,
         )
         with self._lock:
-            self._sessions[session_id] = session
+            self._save(session)
         return session
 
     def get(self, session_id: str) -> CaptchaSession:
         if not SESSION_ID_RE.match(session_id):
             raise ApiError(404, "unknown session")
         with self._lock:
+            if self.store is not None:
+                record = self.store.load_session(session_id)
+                if record is None:
+                    raise ApiError(404, "unknown session")
+                session = CaptchaSession.from_record(record)
+                self._sessions[session_id] = session
+                return session
             session = self._sessions.get(session_id)
         if session is None:
             raise ApiError(404, "unknown session")
@@ -148,6 +193,7 @@ class CaptchaStore:
             with self._lock:
                 session.attempts += 1
                 session.last_result = snapshot
+                self._save(session)
                 unlocked = session.unlocked
                 credits = session.credits
                 attempts = session.attempts
@@ -174,6 +220,7 @@ class CaptchaStore:
             else:
                 next_id = self._mint_challenge(tier=session.tier, family=session.family)
                 session.current_problem_id = next_id
+            self._save(session)
         result["unlocked"] = True
         result["credits"] = session.credits
         result["attempts"] = session.attempts
@@ -215,7 +262,9 @@ class CaptchaStore:
             result = generate_problems(request)
             if not result.ok or not result.items:
                 raise ApiError(500, result.errors[0] if result.errors else "challenge generation failed")
-            return result.items[0].problem_id
+            problem_id = result.items[0].problem_id
+            self.catalog.persist_generated(problem_id)
+            return problem_id
 
 
 def _candidate_raw(payload: Any) -> str:

@@ -9,6 +9,7 @@ from typing import Any
 
 from htsev.web.dispatch import MAX_BODY_BYTES, HeaderMap, ShowcaseApp
 from htsev.web.server_paths import default_generated_dir, static_dir
+from htsev.web.store import DurableStore
 
 # Re-export path helpers for existing imports.
 __all__ = ["HtsevHandler", "HtsevServer", "create_server", "default_generated_dir", "main", "static_dir"]
@@ -68,10 +69,12 @@ def create_server(
     *,
     generated_dir: Path | None = None,
     assets: Path | None = None,
+    store: DurableStore | None = None,
 ) -> HtsevServer:
     showcase = ShowcaseApp(
         generated_dir=generated_dir or default_generated_dir(),
         assets=assets or static_dir(),
+        store=store,
     )
     return HtsevServer((host, port), showcase)
 
