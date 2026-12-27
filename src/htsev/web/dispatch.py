@@ -121,39 +121,6 @@ class ShowcaseApp:
             return _json_response(200, {"ok": True})
         if method == "GET" and path == "/api/meta":
             return _json_response(200, handle_meta())
-        if method == "GET" and path == "/api/problems":
-            return _json_response(200, handle_list(catalog, flat_query))
-        if path.startswith("/api/problems/"):
-            rest = path[len("/api/problems/") :]
-            parts = [part for part in rest.split("/") if part]
-            if not parts:
-                raise ApiError(404, "not found")
-            problem_id = parts[0]
-            if method == "GET" and len(parts) == 1:
-                return _json_response(200, handle_detail(catalog, problem_id))
-            if method == "POST" and parts[1:] == ["verify"]:
-                self.limiter.check(client_ip(headers), "verify")
-                return _json_response(200, handle_verify(catalog, problem_id, self._read_json(headers, body)))
-            if method == "POST" and parts[1:] == ["soundness"]:
-                self.limiter.check(client_ip(headers), "soundness")
-                return _json_response(
-                    200,
-                    handle_soundness(catalog, problem_id, self._read_json(headers, body)),
-                )
-        if method == "POST" and path == "/api/soundness":
-            self.limiter.check(client_ip(headers), "soundness")
-            return _json_response(200, handle_soundness(catalog, None, self._read_json(headers, body)))
-        if method == "POST" and path == "/api/generate":
-            self.limiter.check(client_ip(headers), "generate")
-            generated = handle_generate(catalog, self._read_json(headers, body))
-            problem_id = generated.get("problem", {}).get("id")
-            if problem_id:
-                catalog.persist_generated(str(problem_id), hidden=False)
-            catalog.prune_generated()
-            return _json_response(200, generated)
-        if method == "POST" and path == "/api/eval":
-            self.limiter.check(client_ip(headers), "eval")
-            return _json_response(200, handle_eval(catalog, self._read_json(headers, body)))
         if method == "POST" and path == "/api/captcha/sessions":
             self.limiter.check(client_ip(headers), "captcha")
             payload = self._read_json(headers, body)

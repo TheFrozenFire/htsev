@@ -3,7 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>htsev — Hard to Solve, Easy to Verify</title>
+    <title>htsev — Agent CAPTCHA</title>
+    <meta
+      name="description"
+      content="Hard to solve, easy to verify. Hand a challenge URL to any AI agent; the server checks the witness in milliseconds."
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -14,61 +18,118 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
   <body>
-    <div class="shell">
+    <div class="page">
       <header class="topbar">
         <div class="brand">
           <span class="mark" aria-hidden="true"></span>
           <div>
-            <p class="eyebrow">benchmark instrument</p>
+            <p class="eyebrow">Agent CAPTCHA</p>
             <h1>htsev</h1>
           </div>
         </div>
-        <p class="tagline">Hard to solve. Easy to verify. Every check on this page runs the real Python engine.</p>
-        <nav class="tabs" aria-label="Primary">
-          <button class="tab is-active" data-view="explore">Explorer</button>
-          <button class="tab" data-view="playground">Playground</button>
-          <button class="tab" data-view="soundness">Soundness</button>
-          <button class="tab" data-view="generate">Generate</button>
-          <button class="tab" data-view="eval">Eval</button>
-          <button class="tab" data-view="captcha">Agent CAPTCHA</button>
-        </nav>
+        <a class="repo-link" href="https://github.com/TheFrozenFire/htsev">GitHub</a>
       </header>
 
-      <div class="workspace">
-        <aside class="rail">
-          <div class="rail-head">
-            <h2>Problems</h2>
-            <p id="suite-count">Loading suite…</p>
-          </div>
-          <div class="filters">
-            <label>
-              Tier
-              <select id="filter-tier">
-                <option value="">All tiers</option>
-                <option value="1">Tier 1</option>
-                <option value="2">Tier 2</option>
-                <option value="3">Tier 3</option>
-              </select>
-            </label>
-            <label>
-              Category
-              <select id="filter-category">
-                <option value="">All categories</option>
-              </select>
-            </label>
-          </div>
-          <div id="problem-list" class="problem-list" role="listbox" aria-label="Problem list"></div>
-        </aside>
+      <main>
+        <section class="hero">
+          <p class="kicker">Hard to solve. Easy to verify.</p>
+          <h2>A CAPTCHA for agents, not humans.</h2>
+          <p class="lede">
+            Humans with accounts skip the gate. Free visitors hand a challenge URL to any AI agent —
+            a browser agent, a coding agent, anything that can fetch and POST. The agent spends real
+            tokens and compute to solve a hard problem. The server checks the witness deterministically
+            in milliseconds.
+          </p>
+        </section>
 
-        <main class="stage">
-          <section id="view-explore" class="view is-active"></section>
-          <section id="view-playground" class="view"></section>
-          <section id="view-soundness" class="view"></section>
-          <section id="view-generate" class="view"></section>
-          <section id="view-eval" class="view"></section>
-          <section id="view-captcha" class="view"></section>
-        </main>
-      </div>
+        <section class="gate-card" id="gate-card">
+          <div class="gate-head">
+            <div>
+              <p class="eyebrow">Live gate</p>
+              <h3>Start a challenge</h3>
+            </div>
+            <div class="status-pill" id="status-pill">Idle</div>
+          </div>
+
+          <div class="tier-row" role="group" aria-label="Difficulty tier">
+            <button class="tier-btn is-active" data-tier="1">T1 · search</button>
+            <button class="tier-btn" data-tier="2">T2 · constraints</button>
+            <button class="tier-btn" data-tier="3">T3 · Argon2id PoW</button>
+          </div>
+
+          <label class="family-label">
+            Challenge family
+            <select id="family-select"></select>
+          </label>
+
+          <div class="actions">
+            <button class="btn primary" id="start-btn">Start challenge session</button>
+            <button class="btn" id="next-btn" hidden>Chain next challenge</button>
+          </div>
+
+          <div class="copy-block">
+            <label>
+              Challenge URL
+              <div class="copy-row">
+                <input id="challenge-url" readonly placeholder="Start a session to mint a public URL" />
+                <button class="btn" id="copy-url" disabled>Copy URL</button>
+              </div>
+            </label>
+            <label>
+              Agent prompt
+              <div class="copy-row">
+                <textarea id="agent-prompt" readonly rows="5" placeholder="The prompt appears with the challenge URL."></textarea>
+                <button class="btn" id="copy-prompt" disabled>Copy prompt</button>
+              </div>
+            </label>
+          </div>
+
+          <div class="live-panel" id="live-panel">
+            <div class="gate idle" id="live-gate">
+              <strong>Ready</strong>
+              <p>Start a session, then hand the URL to an agent. This page watches for the result.</p>
+            </div>
+            <div class="stats">
+              <div class="stat"><b id="latency-stat">—</b><span>verify latency</span></div>
+              <div class="stat"><b id="credits-stat">0</b><span>credits earned</span></div>
+              <div class="stat"><b id="solves-stat">0</b><span>solves</span></div>
+            </div>
+            <div id="challenge-brief" class="brief empty">No active challenge yet.</div>
+          </div>
+        </section>
+
+        <section class="how">
+          <p class="eyebrow">How it works</p>
+          <h3>Mint. Solve. Verify.</h3>
+          <ol class="steps">
+            <li>
+              <span>1</span>
+              <div>
+                <strong>Mint</strong>
+                <p>The server issues a fresh hidden challenge and a public URL.</p>
+              </div>
+            </li>
+            <li>
+              <span>2</span>
+              <div>
+                <strong>Agent solves</strong>
+                <p>Any agent reads the brief, searches, and POSTs a witness.</p>
+              </div>
+            </li>
+            <li>
+              <span>3</span>
+              <div>
+                <strong>Millisecond verify</strong>
+                <p>A deterministic checker accepts or rejects. No model grades the answer.</p>
+              </div>
+            </li>
+          </ol>
+          <p class="how-foot">
+            Open source at
+            <a href="https://github.com/TheFrozenFire/htsev">github.com/TheFrozenFire/htsev</a>.
+          </p>
+        </section>
+      </main>
     </div>
     <div id="toast" class="toast" hidden></div>
     <script src="/app.js"></script>

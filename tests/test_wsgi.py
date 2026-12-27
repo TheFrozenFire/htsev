@@ -45,24 +45,20 @@ def _call(method: str, path: str, payload: dict | None = None, headers: dict[str
 def test_wsgi_serves_index_and_health():
     status, body = _call("GET", "/")
     assert status == 200
-    assert "Hard to Solve, Easy to Verify" in body
+    assert "Hard to solve. Easy to verify." in body
+    assert "Agent CAPTCHA" in body
     status, health = _call("GET", "/api/health")
     assert status == 200
     assert health["ok"] is True
 
 
-def test_wsgi_argon2_verify_and_captcha(tmp_path: Path, monkeypatch):
+def test_wsgi_public_surface_and_captcha(tmp_path: Path, monkeypatch):
     showcase = ShowcaseApp(generated_dir=tmp_path / "generated")
     monkeypatch.setattr("htsev.web.wsgi._SHOWCASE", showcase)
 
-    status, detail = _call("GET", "/api/problems/t3-argon2-pow")
-    assert status == 200
-    witness = detail["cases"]["valid"][0]["raw"]
-    status, accepted = _call("POST", "/api/problems/t3-argon2-pow/verify", {"candidate": witness})
-    assert status == 200
-    assert accepted["ok"] is True
-
-    status, created = _call("POST", "/api/captcha/sessions", {"tier": 1, "family": "hop_sequence"})
+    status, _detail = _call("GET", "/api/problems")
+    assert status == 404
+    status, created = _call("POST", "/api/captcha/sessions", {"tier": 3, "family": "argon2_pow"})
     assert status == 200
     session_id = created["session_id"]
     status, markdown = _call("GET", f"/c/{session_id}")
