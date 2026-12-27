@@ -20,10 +20,11 @@ ALLOWED_SOLVERS = ("oracle", "baseline", "naive")
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, *, retry_after: int | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.message = message
+        self.retry_after = retry_after
 
 
 def _require_object(payload: Any) -> dict[str, Any]:
@@ -45,7 +46,14 @@ def handle_meta() -> dict[str, Any]:
         "families": families,
         "solvers": list(ALLOWED_SOLVERS),
         "tiers": [1, 2, 3],
+        "simulate_enabled": simulate_enabled(),
     }
+
+
+def simulate_enabled() -> bool:
+    import os
+
+    return os.environ.get("HTSEV_ENABLE_SIMULATE", "").strip() == "1"
 
 
 def handle_list(catalog: Catalog, query: dict[str, str]) -> dict[str, Any]:
@@ -68,7 +76,7 @@ def handle_list(catalog: Catalog, query: dict[str, str]) -> dict[str, Any]:
 
 def handle_detail(catalog: Catalog, problem_id: str) -> dict[str, Any]:
     try:
-        bundle, source = catalog.get(problem_id)
+        bundle, source = catalog.get(problem_id, include_hidden=False)
     except FileNotFoundError as exc:
         raise ApiError(404, f"unknown problem {problem_id}") from exc
     return catalog.detail(bundle, source)
@@ -77,7 +85,7 @@ def handle_detail(catalog: Catalog, problem_id: str) -> dict[str, Any]:
 def handle_verify(catalog: Catalog, problem_id: str, payload: Any) -> dict[str, Any]:
     body = _require_object(payload)
     try:
-        bundle, source = catalog.get(problem_id)
+        bundle, source = catalog.get(problem_id, include_hidden=False)
     except FileNotFoundError as exc:
         raise ApiError(404, f"unknown problem {problem_id}") from exc
 
@@ -126,7 +134,7 @@ def handle_soundness(catalog: Catalog, problem_id: str | None, payload: Any) -> 
 
     if problem_id:
         try:
-            bundle, _source = catalog.get(problem_id)
+            bundle, _source = catalog.get(problem_id, include_hidden=False)
         except FileNotFoundError as exc:
             raise ApiError(404, f"unknown problem {problem_id}") from exc
         report = validate_bundle(bundle, repeats=repeats)
@@ -223,7 +231,7 @@ def handle_eval(catalog: Catalog, payload: Any) -> dict[str, Any]:
     bundles = []
     if problem_id:
         try:
-            bundle, _source = catalog.get(str(problem_id))
+            bundle, _source = catalog.get(str(problem_id), include_hidden=False)
         except FileNotFoundError as exc:
             raise ApiError(404, f"unknown problem {problem_id}") from exc
         bundles = [bundle]

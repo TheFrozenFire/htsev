@@ -56,7 +56,7 @@ function setBusy(busy) {
   });
   if (!busy) {
     if ($("captcha-copy")) $("captcha-copy").disabled = !state.captcha;
-    if ($("captcha-simulate")) $("captcha-simulate").disabled = !state.captcha;
+    if ($("captcha-simulate")) $("captcha-simulate").disabled = !state.captcha || !state.meta?.simulate_enabled;
     if ($("explorer-copy")) $("explorer-copy").disabled = !state.explorerChallenge;
   }
 }
@@ -545,7 +545,7 @@ function renderCaptcha() {
           <div class="actions">
             <button class="btn primary" id="captcha-start">Create challenge session</button>
             <button class="btn" id="captcha-copy" ${session ? "" : "disabled"}>Copy Challenge URL</button>
-            <button class="btn" id="captcha-simulate" ${session ? "" : "disabled"}>Simulate Agent Submit</button>
+            ${state.meta?.simulate_enabled ? `<button class="btn" id="captcha-simulate" ${session ? "" : "disabled"}>Simulate Agent Submit</button>` : ""}
           </div>
         </div>
       </article>
@@ -601,7 +601,7 @@ function applyCaptchaStatus(status) {
   if ($("captcha-status-line")) $("captcha-status-line").textContent = `Session ${status.session_id} · ${locked ? "locked" : "unlocked"}`;
   if ($("captcha-url")) $("captcha-url").value = `${window.location.origin}/c/${status.session_id}`;
   if ($("captcha-copy")) $("captcha-copy").disabled = false;
-  if ($("captcha-simulate")) $("captcha-simulate").disabled = false;
+  if ($("captcha-simulate")) $("captcha-simulate").disabled = !state.meta?.simulate_enabled;
   if ($("captcha-challenge")) {
     $("captcha-challenge").className = "panel";
     $("captcha-challenge").innerHTML = `<strong>${escapeHtml(status.challenge.title)}</strong><p class="format">${escapeHtml(status.challenge.prompt)}</p>`;

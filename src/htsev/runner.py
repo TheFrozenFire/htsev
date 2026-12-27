@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,8 @@ from htsev.bundle import ProblemBundle, candidate_stdin
 from htsev.schema import ResourceLimits, SchemaError, VerifyResult
 
 SANDBOX_PATH = Path(__file__).resolve().parent / "sandbox.py"
+_VERIFY_SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get("HTSEV_VERIFY_CONCURRENCY", "4"))))
+_VERIFY_WAIT_SECONDS = float(os.environ.get("HTSEV_VERIFY_WAIT_SECONDS", "8"))
 
 
 @dataclass
@@ -231,8 +234,19 @@ def run_verifier(
         else:
             candidate_raw = candidate_stdin(candidate)
     source = bundle.verifier_path.read_text(encoding="utf-8")
-    return run_verifier_source(
-        source,
-        candidate_raw,
-        limits or bundle.spec.verifier_limits,
-    )
+    acquired = _VERIFY_SLOTS.acquire(timeout=_VERIFY_WAIT_SECONDS)
+    if not acquired:
+        return VerifyRun(
+            ok=False,
+            code="error",
+            reason="verifier capacity exhausted",
+            error="busy",
+        )
+    try:
+        return run_verifier_source(
+            source,
+            candidate_raw,
+            limits or bundle.spec.verifier_limits,
+        )
+    finally:
+        _VERIFY_SLOTS.release()
