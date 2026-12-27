@@ -16,6 +16,8 @@ This is a local CLI/library. It does not use Docker. Verifiers run in isolated s
 - No runtime third-party dependencies
 - `pytest` for the test suite
 
+The license is MIT. See [LICENSE](LICENSE).
+
 ```bash
 python -m pip install -e ".[dev]"
 ```
@@ -138,5 +140,7 @@ Generated instances are stored under `$HTSEV_DATA_DIR` or a temporary directory 
 ```bash
 python -m pytest
 ```
+
+GitHub Actions runs that suite on Python 3.11, 3.12, and 3.13.
 
 The suite covers the schema, subprocess runner, hygiene/soundness checks, every seed problem, the offline generator pipeline, the evaluation harness, and the web API.
