@@ -11,6 +11,8 @@ const state = {
   playgroundProblemId: null,
   captcha: null,
   captchaTimer: null,
+  explorerChallenge: null,
+  explorerWatchTimer: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -55,6 +57,7 @@ function setBusy(busy) {
   if (!busy) {
     if ($("captcha-copy")) $("captcha-copy").disabled = !state.captcha;
     if ($("captcha-simulate")) $("captcha-simulate").disabled = !state.captcha;
+    if ($("explorer-copy")) $("explorer-copy").disabled = !state.explorerChallenge;
   }
 }
 
@@ -149,8 +152,15 @@ function renderExplore() {
         <h2>${escapeHtml(problem.title)}</h2>
         <p>The prompt is the hard part. The verifier beside it is the cheap, deterministic check.</p>
       </div>
-      <button class="btn primary" data-jump="playground">Open playground</button>
+      <div class="actions">
+        <button class="btn primary" id="explorer-challenge-btn">Get challenge URL</button>
+        <button class="btn" data-jump="playground">Open playground</button>
+      </div>
     </div>
+    <article class="panel explorer-challenge" id="explorer-challenge-panel">
+      <h3>Agent challenge</h3>
+      <div id="explorer-challenge-body"></div>
+    </article>
     <div class="grid-2">
       <article class="panel">
         <h3>Natural-language prompt</h3>
@@ -170,6 +180,7 @@ function renderExplore() {
       </article>
     </div>
   `;
+  renderExplorerChallenge();
 }
 
 function caseButtons(problem) {
@@ -378,6 +389,118 @@ function renderEvalDashboard(reports) {
       </article>
     `;
   }).join("");
+}
+
+function explorerChallengeUrl(session) {
+  return session ? `${window.location.origin}/c/${session.session_id}` : "";
+}
+
+function explorerResultMarkup(session) {
+  const result = session?.last_result;
+  if (!result) {
+    return `<div class="gate locked" id="explorer-watch">
+      <strong>Watching</strong>
+      <p>Give the Challenge URL to an agent. This page is watching for the submitted result.</p>
+    </div>`;
+  }
+  const passed = Boolean(result.ok);
+  return `<div class="result ${passed ? "pass" : "fail"}" id="explorer-watch">
+    <h4>${passed ? "Accepted" : "Rejected"}</h4>
+    <div class="kv">
+      <span>problem</span><div>${escapeHtml(result.problem_id)}</div>
+      <span>code</span><div>${escapeHtml(result.code)}</div>
+      <span>reason</span><div>${escapeHtml(result.reason)}</div>
+      <span>latency</span><div>${escapeHtml(result.latency_ms)} ms</div>
+      <span>metrics</span><div>${escapeHtml(JSON.stringify(result.metrics || {}))}</div>
+      <span>attempts</span><div>${escapeHtml(session.attempts || 0)}</div>
+    </div>
+  </div>`;
+}
+
+function renderExplorerChallenge() {
+  const root = $("explorer-challenge-body");
+  if (!root) return;
+  const problem = state.detail;
+  const session = state.explorerChallenge;
+  const matches = Boolean(session && problem && session.challenge?.id === problem.id);
+  if (!matches) {
+    root.innerHTML = `<p class="format">One click mints a Challenge URL for this problem. Hand it to an agent, then watch the result land here.</p>`;
+    return;
+  }
+  const url = explorerChallengeUrl(session);
+  root.innerHTML = `
+    <label class="captcha-url-label">Challenge URL
+      <input id="explorer-url" readonly value="${escapeHtml(url)}" />
+    </label>
+    <div class="actions">
+      <button class="btn" id="explorer-copy">Copy Challenge URL</button>
+    </div>
+    ${explorerResultMarkup(session)}
+  `;
+}
+
+function applyExplorerChallenge(status) {
+  const previous = state.explorerChallenge;
+  state.explorerChallenge = status;
+  if (state.view === "explore") {
+    renderExplorerChallenge();
+  }
+  const arrived = status?.last_result && (!previous || previous.attempts !== status.attempts);
+  if (arrived) {
+    toast(status.last_result.ok ? `Agent result: accepted in ${status.last_result.latency_ms} ms` : `Agent result: ${status.last_result.reason}`);
+  }
+}
+
+async function pollExplorerChallenge() {
+  if (!state.explorerChallenge) return;
+  try {
+    const status = await api(`/c/${encodeURIComponent(state.explorerChallenge.session_id)}/status`);
+    applyExplorerChallenge(status);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function startExplorerWatching() {
+  clearInterval(state.explorerWatchTimer);
+  state.explorerWatchTimer = setInterval(() => {
+    pollExplorerChallenge();
+  }, 1000);
+}
+
+async function createExplorerChallenge() {
+  if (!state.detail) return;
+  setBusy(true);
+  try {
+    const status = await api("/api/captcha/sessions", {
+      method: "POST",
+      body: JSON.stringify({ problem_id: state.detail.id }),
+    });
+    applyExplorerChallenge(status);
+    startExplorerWatching();
+    const url = explorerChallengeUrl(status);
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("Challenge URL copied");
+    } catch (error) {
+      toast(url);
+    }
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function copyExplorerUrl() {
+  const url = $("explorer-url")?.value || explorerChallengeUrl(state.explorerChallenge);
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast("Challenge URL copied");
+  } catch (error) {
+    toast(url);
+  }
 }
 
 function renderCaptcha() {
@@ -686,6 +809,8 @@ document.addEventListener("click", async (event) => {
   if (event.target.id === "captcha-start") await startCaptchaSession();
   if (event.target.id === "captcha-copy") await copyCaptchaUrl();
   if (event.target.id === "captcha-simulate") await simulateCaptcha();
+  if (event.target.id === "explorer-challenge-btn") await createExplorerChallenge();
+  if (event.target.id === "explorer-copy") await copyExplorerUrl();
 });
 
 $("filter-tier").addEventListener("change", () => loadSuite().catch((error) => toast(error.message)));

@@ -135,9 +135,12 @@ class ShowcaseApp:
                 raise ApiError(400, "JSON body must be an object")
             tier = payload.get("tier")
             family = payload.get("family")
+            problem_id = payload.get("problem_id")
             if tier is not None:
                 tier = int(tier)
-            session = self.captcha.create(tier=tier, family=family)
+            if problem_id is not None:
+                problem_id = str(problem_id)
+            session = self.captcha.create(tier=tier, family=family, problem_id=problem_id)
             status = session.to_status(catalog)
             status["challenge_url"] = f"{self._base_url(headers)}/c/{session.session_id}"
             return _json_response(200, status)
