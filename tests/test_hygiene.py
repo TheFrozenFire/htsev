@@ -31,6 +31,12 @@ def test_network_and_file_side_effects_fail_hygiene():
     assert "os" in joined
 
 
+def test_argon2_is_allowlisted_for_pow_verifiers():
+    source = CLEAN.replace("import json", "import json\nfrom argon2.low_level import hash_secret_raw")
+    report = check_verifier_source(source)
+    assert report.ok, report.issues
+
+
 def test_open_and_eval_are_forbidden():
     dirty = CLEAN.replace(
         "return {\"ok\": False, \"code\": \"reject\", \"reason\": \"no\", \"metrics\": {}}",

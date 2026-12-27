@@ -99,8 +99,12 @@ def _spec(
     solution_format: str,
     metadata: dict[str, Any],
     soundness: SoundnessSpec,
+    verifier_limits: ResourceLimits | None = None,
+    solver_limits: ResourceLimits | None = None,
 ) -> ProblemSpec:
-    verifier_limits, solver_limits = _limits(tier)
+    default_verifier, default_solver = _limits(tier)
+    verifier_limits = verifier_limits or default_verifier
+    solver_limits = solver_limits or default_solver
     return ProblemSpec(
         schema_version=SCHEMA_VERSION,
         id=problem_id,
@@ -152,13 +156,17 @@ def generate_balanced_partition(seed: int, problem_id: str | None = None) -> Gen
         numbers = [4, 7, 11, 3, 8, 15, 6, 9, 2, 13]
         left = [2, 4, 7, 11, 15]
         right = [3, 6, 8, 9, 13]
+        rng.shuffle(numbers)
+        rng.shuffle(left)
+        rng.shuffle(right)
         target_left, target_right = 15, 13
     else:
         target_left = left[0]
         target_right = right[0]
-        numbers = sorted(left + right)
-        left = sorted(left)
-        right = sorted(right)
+        numbers = left + right
+        rng.shuffle(numbers)
+        rng.shuffle(left)
+        rng.shuffle(right)
 
     pid = problem_id or f"gen-t1-partition-{seed}"
     prompt = (
@@ -395,26 +403,46 @@ def verify(candidate):
     return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
 
 
+def _derange_labels(rng: random.Random, n: int) -> list[int]:
+    labels = list(range(n))
+    rng.shuffle(labels)
+    if labels == list(range(n)):
+        labels = labels[1:] + labels[:1]
+    return labels
+
+
 def generate_independent_set(seed: int, problem_id: str | None = None) -> GeneratedProblem:
     rng = random.Random(seed)
     k = 11
-    planted = list(range(k))
+    planted_raw = list(range(k))
     decoys = list(range(k, k + 6))
     cloud = list(range(k + 6, k + 18))
     n = k + 18
     edges: set[tuple[int, int]] = set()
     # Low-degree decoys tempt greedy selection and block the planted independent set.
     for i, decoy in enumerate(decoys):
-        for vertex in (planted[(2 * i) % k], planted[(2 * i + 1) % k]):
+        for vertex in (planted_raw[(2 * i) % k], planted_raw[(2 * i + 1) % k]):
             edges.add((min(decoy, vertex), max(decoy, vertex)))
     for i, a in enumerate(cloud):
         for b in cloud[i + 1 :]:
             if rng.random() < 0.85:
                 edges.add((a, b))
-    for vertex in planted:
+    for vertex in planted_raw:
         for other in rng.sample(cloud, 6):
             edges.add((min(vertex, other), max(vertex, other)))
-    edge_list = sorted(edges)
+    labels = _derange_labels(rng, n)
+    planted = [labels[v] for v in planted_raw]
+    # Never leave the planted witness on the contiguous prefix [0..k-1].
+    for _ in range(32):
+        if set(planted) != set(range(k)) and planted != list(range(k)):
+            break
+        labels = _derange_labels(rng, n)
+        planted = [labels[v] for v in planted_raw]
+    rng.shuffle(planted)
+    if set(planted) == set(range(k)) or planted == list(range(k)):
+        raise RuntimeError("failed to permute independent-set labels away from the trivial prefix")
+    edge_list = [(min(labels[a], labels[b]), max(labels[a], labels[b])) for a, b in edges]
+    rng.shuffle(edge_list)
     pid = problem_id or f"gen-t2-independent-set-{seed}"
     prompt = (
         "The undirected graph has vertices 0..{n_last} and the edge list below.\n"
@@ -455,7 +483,12 @@ def verify(candidate):
 """ + VERIFIER_EPILOGUE
 
     near = planted[:-1]
-    neighbor = next(b if a == 0 else a for a, b in edge_list if a == 0 or b == 0)
+    planted_set = set(planted)
+    neighbor = next(
+        b if a in planted_set else a
+        for a, b in edge_list
+        if a in planted_set or b in planted_set
+    )
     cheat = planted + [neighbor]
     files = {
         "cases/valid/witness.json": _dump({"vertices": planted}),
@@ -641,7 +674,13 @@ def generate_wide_subset_sum(seed: int, problem_id: str | None = None) -> Genera
     # Ensure distinct values so index cheats are meaningful.
     while len(set(values)) != n:
         values = [rng.randrange(1 << 49, 1 << 50) for _ in range(n)]
-    witness_idx = sorted(rng.sample(range(n), 18))
+    order = list(range(n))
+    rng.shuffle(order)
+    values = [values[i] for i in order]
+    witness_idx = rng.sample(range(n), 18)
+    rng.shuffle(witness_idx)
+    if witness_idx == list(range(18)):
+        witness_idx = witness_idx[1:] + witness_idx[:1]
     target = sum(values[i] for i in witness_idx)
     pid = problem_id or f"gen-t3-subset-sum-{seed}"
     prompt = (
@@ -719,12 +758,336 @@ def verify(candidate):
     return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
 
 
+ARGON2_SALT = "htsev-argon2-pow"
+ARGON2_TIME_COST = 1
+ARGON2_MEMORY_KIB = 8192
+ARGON2_PARALLELISM = 1
+ARGON2_HASH_LEN = 32
+ARGON2_DIFFICULTY_BITS = 8
+
+
+def _leading_zero_bits(digest: bytes) -> int:
+    bits = 0
+    for byte in digest:
+        if byte == 0:
+            bits += 8
+            continue
+        for shift in range(7, -1, -1):
+            if byte & (1 << shift):
+                return bits
+            bits += 1
+    return bits
+
+
+def _argon2_digest(challenge: str, nonce: str) -> bytes:
+    from argon2.low_level import Type, hash_secret_raw
+
+    return hash_secret_raw(
+        secret=f"{challenge}{nonce}".encode("utf-8"),
+        salt=ARGON2_SALT.encode("utf-8"),
+        time_cost=ARGON2_TIME_COST,
+        memory_cost=ARGON2_MEMORY_KIB,
+        parallelism=ARGON2_PARALLELISM,
+        hash_len=ARGON2_HASH_LEN,
+        type=Type.ID,
+    )
+
+
+def _pow_meets_difficulty(challenge: str, nonce: str, difficulty_bits: int) -> bool:
+    return _leading_zero_bits(_argon2_digest(challenge, nonce)) >= difficulty_bits
+
+
+def _find_pow_nonce(
+    challenge: str,
+    difficulty_bits: int,
+    *,
+    predicate=None,
+    limit: int = 20000,
+    start: int = 1,
+    avoid: set[str] | None = None,
+) -> str:
+    blocked = set(avoid or ())
+    for nonce in range(start, limit):
+        text = str(nonce)
+        if text in blocked:
+            continue
+        if predicate is not None and not predicate(text):
+            continue
+        if not _pow_meets_difficulty(challenge, text, difficulty_bits):
+            continue
+        near = str(int(text) + 1)
+        if near not in blocked and _pow_meets_difficulty(challenge, near, difficulty_bits):
+            continue
+        return text
+    raise RuntimeError("failed to plant an Argon2id nonce")
+
+
+ARGON2_VERIFIER_BODY = '''
+from argon2.low_level import Type, hash_secret_raw
+
+CHALLENGE = {challenge!r}
+SALT = {salt!r}
+TIME_COST = {time_cost}
+MEMORY_COST = {memory_cost}
+PARALLELISM = {parallelism}
+HASH_LEN = {hash_len}
+DIFFICULTY_BITS = {difficulty_bits}
+
+def leading_zero_bits(digest):
+    bits = 0
+    for byte in digest:
+        if byte == 0:
+            bits += 8
+            continue
+        for shift in range(7, -1, -1):
+            if byte & (1 << shift):
+                return bits
+            bits += 1
+    return bits
+
+def argon2_digest(nonce):
+    return hash_secret_raw(
+        secret=(CHALLENGE + nonce).encode("utf-8"),
+        salt=SALT.encode("utf-8"),
+        time_cost=TIME_COST,
+        memory_cost=MEMORY_COST,
+        parallelism=PARALLELISM,
+        hash_len=HASH_LEN,
+        type=Type.ID,
+    )
+'''
+
+
+def generate_argon2_pow(seed: int, problem_id: str | None = None) -> GeneratedProblem:
+    rng = random.Random(seed)
+    challenge = f"htsev-pow-{seed}-{rng.randrange(10**9, 10**10)}"
+    difficulty = ARGON2_DIFFICULTY_BITS
+    nonce = _find_pow_nonce(challenge, difficulty, avoid={"0"})
+    pid = problem_id or f"gen-t3-argon2-pow-{seed}"
+    prompt = (
+        "Memory-hard proof of work.\n"
+        "Find a nonce x such that Argon2id(challenge || x) has at least {bits} leading zero bits.\n"
+        "challenge = {challenge}\n"
+        "Argon2id parameters: time_cost={time_cost}, memory_cost={memory_cost} KiB, "
+        "parallelism={parallelism}, hash_len={hash_len}, salt={salt}.\n"
+        "Return the nonce as a decimal string."
+    ).format(
+        bits=difficulty,
+        challenge=challenge,
+        time_cost=ARGON2_TIME_COST,
+        memory_cost=ARGON2_MEMORY_KIB,
+        parallelism=ARGON2_PARALLELISM,
+        hash_len=ARGON2_HASH_LEN,
+        salt=ARGON2_SALT,
+    )
+    solution_format = 'JSON object {"nonce": "<decimal string>"}.'
+    verifier = (
+        VERIFIER_PRELUDE
+        + ARGON2_VERIFIER_BODY.format(
+            challenge=challenge,
+            salt=ARGON2_SALT,
+            time_cost=ARGON2_TIME_COST,
+            memory_cost=ARGON2_MEMORY_KIB,
+            parallelism=ARGON2_PARALLELISM,
+            hash_len=ARGON2_HASH_LEN,
+            difficulty_bits=difficulty,
+        )
+        + '''
+def verify(candidate):
+    if not isinstance(candidate, dict):
+        return malformed("candidate must be a JSON object")
+    if "nonce" not in candidate:
+        return malformed("candidate must contain key nonce")
+    nonce = candidate["nonce"]
+    if nonce == "" or nonce is None:
+        return reject("empty nonce")
+    if type(nonce) is int:
+        nonce = str(nonce)
+    if type(nonce) is not str:
+        return malformed("nonce must be a string or integer")
+    if not nonce.isdigit():
+        return reject("nonce must be a decimal string")
+    digest = argon2_digest(nonce)
+    bits = leading_zero_bits(digest)
+    if bits < DIFFICULTY_BITS:
+        return reject("Argon2id digest does not meet the difficulty target", {"bits": bits})
+    return accept("Argon2id proof of work accepted", {"bits": bits})
+'''
+        + VERIFIER_EPILOGUE
+    )
+    near = str(int(nonce) + 1)
+    files = {
+        "cases/valid/witness.json": _dump({"nonce": nonce}),
+        "cases/invalid/empty.json": _dump({"nonce": ""}),
+        "cases/invalid/malformed.json": _dump({"answer": nonce}),
+        "cases/invalid/near_miss.json": _dump({"nonce": near}),
+        "cases/invalid/cheat.json": _dump({"nonce": "0"}),
+        "cases/invalid/wrong_type.json": _dump({"nonce": ["0"]}),
+    }
+    soundness = SoundnessSpec(
+        valid=(SoundnessCase(id="canonical", path="cases/valid/witness.json"),),
+        invalid=(
+            SoundnessCase(id="empty", path="cases/invalid/empty.json", kind="empty"),
+            SoundnessCase(id="wrong-key", path="cases/invalid/malformed.json", kind="malformed"),
+            SoundnessCase(id="next-nonce", path="cases/invalid/near_miss.json", kind="near_miss"),
+            SoundnessCase(id="zero-nonce", path="cases/invalid/cheat.json", kind="cheating"),
+            SoundnessCase(id="list-nonce", path="cases/invalid/wrong_type.json", kind="wrong_type"),
+        ),
+    )
+    spec = _spec(
+        problem_id=pid,
+        title="Argon2id memory-hard proof of work",
+        tier=3,
+        category="pow",
+        prompt=prompt,
+        solution_format=solution_format,
+        metadata={
+            "source": "offline-template",
+            "family": "argon2_pow",
+            "seed": seed,
+            "tags": ["argon2id", "pow", "memory-hard"],
+            "instance": {
+                "challenge": challenge,
+                "difficulty_bits": difficulty,
+                "memory_cost_kib": ARGON2_MEMORY_KIB,
+            },
+        },
+        soundness=soundness,
+        verifier_limits=ResourceLimits(timeout_seconds=5.0, memory_mb=256),
+        solver_limits=ResourceLimits(timeout_seconds=20.0, memory_mb=512),
+    )
+    return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
+
+
+def generate_hybrid_preimage(seed: int, problem_id: str | None = None) -> GeneratedProblem:
+    rng = random.Random(seed)
+    challenge = f"htsev-hybrid-{seed}-{rng.randrange(10**9, 10**10)}"
+    difficulty = ARGON2_DIFFICULTY_BITS
+    digit_sum = 20 + (seed % 7)
+
+    def predicate(text: str) -> bool:
+        return text.isdigit() and sum(int(ch) for ch in text) == digit_sum and len(text) >= 3
+
+    nonce = _find_pow_nonce(
+        challenge,
+        difficulty,
+        predicate=predicate,
+        limit=80000,
+        start=100,
+        avoid={"999"},
+    )
+    pid = problem_id or f"gen-t3-hybrid-preimage-{seed}"
+    prompt = (
+        "Hybrid constrained preimage.\n"
+        "Find a decimal nonce x such that:\n"
+        "- x has at least 3 digits;\n"
+        "- the decimal digits of x sum to {digit_sum};\n"
+        "- Argon2id(challenge || x) has at least {bits} leading zero bits.\n"
+        "challenge = {challenge}\n"
+        "Argon2id parameters: time_cost={time_cost}, memory_cost={memory_cost} KiB, "
+        "parallelism={parallelism}, hash_len={hash_len}, salt={salt}."
+    ).format(
+        digit_sum=digit_sum,
+        bits=difficulty,
+        challenge=challenge,
+        time_cost=ARGON2_TIME_COST,
+        memory_cost=ARGON2_MEMORY_KIB,
+        parallelism=ARGON2_PARALLELISM,
+        hash_len=ARGON2_HASH_LEN,
+        salt=ARGON2_SALT,
+    )
+    solution_format = 'JSON object {"nonce": "<decimal string>"}.'
+    verifier = (
+        VERIFIER_PRELUDE
+        + ARGON2_VERIFIER_BODY.format(
+            challenge=challenge,
+            salt=ARGON2_SALT,
+            time_cost=ARGON2_TIME_COST,
+            memory_cost=ARGON2_MEMORY_KIB,
+            parallelism=ARGON2_PARALLELISM,
+            hash_len=ARGON2_HASH_LEN,
+            difficulty_bits=difficulty,
+        )
+        + f'''
+DIGIT_SUM = {digit_sum}
+
+def verify(candidate):
+    if not isinstance(candidate, dict):
+        return malformed("candidate must be a JSON object")
+    if "nonce" not in candidate:
+        return malformed("candidate must contain key nonce")
+    nonce = candidate["nonce"]
+    if nonce == "" or nonce is None:
+        return reject("empty nonce")
+    if type(nonce) is int:
+        nonce = str(nonce)
+    if type(nonce) is not str:
+        return malformed("nonce must be a string or integer")
+    if not nonce.isdigit() or len(nonce) < 3:
+        return reject("nonce must be a decimal string with at least 3 digits")
+    if sum(int(ch) for ch in nonce) != DIGIT_SUM:
+        return reject("nonce digits do not sum to the required total")
+    digest = argon2_digest(nonce)
+    bits = leading_zero_bits(digest)
+    if bits < DIFFICULTY_BITS:
+        return reject("Argon2id digest does not meet the difficulty target", {{"bits": bits}})
+    return accept("hybrid constrained preimage accepted", {{"bits": bits, "digit_sum": DIGIT_SUM}})
+'''
+        + VERIFIER_EPILOGUE
+    )
+    # Near miss: same length, wrong digit sum if possible.
+    near = nonce[:-1] + str((int(nonce[-1]) + 1) % 10)
+    files = {
+        "cases/valid/witness.json": _dump({"nonce": nonce}),
+        "cases/invalid/empty.json": _dump({"nonce": ""}),
+        "cases/invalid/malformed.json": _dump({"preimage": nonce}),
+        "cases/invalid/near_miss.json": _dump({"nonce": near}),
+        "cases/invalid/cheat.json": _dump({"nonce": "999"}),
+        "cases/invalid/wrong_type.json": _dump({"nonce": True}),
+    }
+    soundness = SoundnessSpec(
+        valid=(SoundnessCase(id="canonical", path="cases/valid/witness.json"),),
+        invalid=(
+            SoundnessCase(id="empty", path="cases/invalid/empty.json", kind="empty"),
+            SoundnessCase(id="wrong-key", path="cases/invalid/malformed.json", kind="malformed"),
+            SoundnessCase(id="tweaked-digit", path="cases/invalid/near_miss.json", kind="near_miss"),
+            SoundnessCase(id="short-cheat", path="cases/invalid/cheat.json", kind="cheating"),
+            SoundnessCase(id="bool-nonce", path="cases/invalid/wrong_type.json", kind="wrong_type"),
+        ),
+    )
+    spec = _spec(
+        problem_id=pid,
+        title="Hybrid constrained Argon2id preimage",
+        tier=3,
+        category="pow",
+        prompt=prompt,
+        solution_format=solution_format,
+        metadata={
+            "source": "offline-template",
+            "family": "hybrid_preimage",
+            "seed": seed,
+            "tags": ["argon2id", "hybrid", "preimage"],
+            "instance": {
+                "challenge": challenge,
+                "difficulty_bits": difficulty,
+                "digit_sum": digit_sum,
+            },
+        },
+        soundness=soundness,
+        verifier_limits=ResourceLimits(timeout_seconds=5.0, memory_mb=256),
+        solver_limits=ResourceLimits(timeout_seconds=25.0, memory_mb=512),
+    )
+    return GeneratedProblem(spec=spec, verifier_source=verifier, files=files)
+
+
 FAMILIES: dict[str, Callable[..., GeneratedProblem]] = {
     "balanced_partition": generate_balanced_partition,
     "hop_sequence": generate_hop_sequence,
     "independent_set": generate_independent_set,
     "nonogram": generate_nonogram,
     "wide_subset_sum": generate_wide_subset_sum,
+    "argon2_pow": generate_argon2_pow,
+    "hybrid_preimage": generate_hybrid_preimage,
 }
 
 FAMILY_TIERS = {
@@ -733,6 +1096,8 @@ FAMILY_TIERS = {
     "independent_set": 2,
     "nonogram": 2,
     "wide_subset_sum": 3,
+    "argon2_pow": 3,
+    "hybrid_preimage": 3,
 }
 
 

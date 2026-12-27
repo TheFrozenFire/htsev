@@ -19,6 +19,8 @@ SEEDS = (
     ("independent_set", 19, "t2-independent-set"),
     ("nonogram", 5, "t2-nonogram"),
     ("wide_subset_sum", 42, "t3-wide-subset-sum"),
+    ("argon2_pow", 7, "t3-argon2-pow"),
+    ("hybrid_preimage", 13, "t3-hybrid-preimage"),
 )
 
 

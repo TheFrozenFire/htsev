@@ -1,4 +1,4 @@
-"""Static hygiene checks for self-contained stdlib verifiers."""
+"""Static hygiene checks for self-contained verifiers."""
 
 from __future__ import annotations
 
@@ -30,6 +30,8 @@ ALLOWED_MODULES = frozenset(
         "string",
         "textwrap",
         "collections.abc",
+        "argon2",
+        "argon2.low_level",
     }
 )
 
@@ -159,7 +161,7 @@ class _HygieneVisitor(ast.NodeVisitor):
             self._add(node, f"forbidden import {name!r}")
             return
         if name not in ALLOWED_MODULES and root not in ALLOWED_MODULES:
-            self._add(node, f"import {name!r} is outside the verifier stdlib whitelist")
+            self._add(node, f"import {name!r} is outside the verifier whitelist")
 
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func

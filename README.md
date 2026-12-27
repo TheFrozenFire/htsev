@@ -5,7 +5,7 @@
 The project focuses on that solve-vs-verify asymmetry:
 
 - a proposed solution is a concrete witness (sets, sequences, grids, indices);
-- verification is a short, stdlib-only Python program with a documented entry point;
+- verification is a short, self-contained Python program with a documented entry point;
 - evaluation records solve latency, verify latency, and the ratio between them.
 
 This is a local CLI/library. It does not use Docker. Verifiers run in isolated subprocesses with wall-clock timeouts and OS resource limits (`resource.setrlimit` where the platform supports it).
@@ -13,7 +13,7 @@ This is a local CLI/library. It does not use Docker. Verifiers run in isolated s
 ## Requirements
 
 - Python 3.11+
-- No runtime third-party dependencies
+- `argon2-cffi` for the memory-hard proof-of-work verifiers
 - `pytest` for the test suite
 
 ```bash
@@ -26,9 +26,9 @@ python -m pip install -e ".[dev]"
 | --- | --- | --- |
 | 1 | Natural-language algorithmic or constraint problems that an LLM can translate into a small Python search and execute | Checks the reconstructed witness against the stated constraints |
 | 2 | Intermediate combinatorial, search, or threshold problems where naive scripts are slow or brittle | Checks independence, clues, partitions, or other local constraints |
-| 3 | Hard witness problems (wide subset-sum and similar structured instances) where brute-force code times out | Recomputes the witness predicate in milliseconds |
+| 3 | Hard witness problems (wide subset-sum, Argon2id proof of work, hybrid preimage) where brute-force or memory-hard search is expensive | Recomputes the witness predicate in milliseconds |
 
-The packaged seed suite contains five problems:
+The packaged seed suite contains seven problems:
 
 | ID | Tier | Family |
 | --- | --- | --- |
@@ -37,6 +37,8 @@ The packaged seed suite contains five problems:
 | `t2-independent-set` | 2 | Independent set with a size threshold |
 | `t2-nonogram` | 2 | 10×10 nonogram |
 | `t3-wide-subset-sum` | 3 | Subset sum over ~50-bit integers |
+| `t3-argon2-pow` | 3 | Argon2id memory-hard proof of work |
+| `t3-hybrid-preimage` | 3 | Constrained Argon2id preimage |
 
 ## Problem bundle format
 
@@ -61,7 +63,7 @@ Each problem is a directory named after its id:
 - `soundness.valid`: at least one known-valid witness
 - `soundness.invalid`: multiple adversarial cases covering `malformed`, `empty`, `near_miss`, and `cheating`
 
-`verifier.py` is self-contained and stdlib-only. The runner sends one candidate on stdin and expects one JSON object on stdout:
+`verifier.py` is self-contained. Most families stay stdlib-only. Argon2id proof-of-work verifiers may import `argon2.low_level`. The runner sends one candidate on stdin and expects one JSON object on stdout:
 
 ```json
 {"ok": true, "code": "ok", "reason": "accepted", "metrics": {}}
@@ -130,6 +132,12 @@ Open `http://127.0.0.1:8765`. The UI talks to the real engine:
 - `POST /api/problems/<id>/soundness` and `POST /api/soundness` for the validator
 - `POST /api/generate` for the offline parametric generator
 - `POST /api/eval` for oracle, baseline, and naive solvers
+- `POST /api/captcha/sessions` to mint a gated Agent CAPTCHA session
+- `GET /c/<session_id>` for a self-describing Markdown challenge brief (`?format=json` or `Accept: application/json` for JSON)
+- `POST /c/<session_id>/submit` to verify a witness and advance the challenge feed
+- `GET /c/<session_id>/status` for lock state, credits, and solve history
+
+The Agent CAPTCHA tab shows a locked content card and a copyable Challenge URL. Any agent can fetch the brief, solve the current challenge, and POST a witness. A valid check unlocks the page and tops up feed credits.
 
 Generated instances are stored under `$HTSEV_DATA_DIR` or a temporary directory for the life of the process.
 
@@ -139,4 +147,4 @@ Generated instances are stored under `$HTSEV_DATA_DIR` or a temporary directory 
 python -m pytest
 ```
 
-The suite covers the schema, subprocess runner, hygiene/soundness checks, every seed problem, the offline generator pipeline, the evaluation harness, and the web API.
+The suite covers the schema, subprocess runner, hygiene/soundness checks, every seed problem, planted-witness permutation, Argon2id proof of work, the offline generator pipeline, the evaluation harness, the web API, and the Agent CAPTCHA feed.

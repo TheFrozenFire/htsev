@@ -9,6 +9,8 @@ const state = {
   evalReports: null,
   busy: false,
   playgroundProblemId: null,
+  captcha: null,
+  captchaTimer: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -45,10 +47,15 @@ async function api(path, options = {}) {
 
 function setBusy(busy) {
   state.busy = busy;
+  document.body.classList.toggle("is-busy", busy);
   document.querySelectorAll("button").forEach((button) => {
     if (button.classList.contains("tab") || button.classList.contains("problem-card")) return;
     button.disabled = busy;
   });
+  if (!busy) {
+    if ($("captcha-copy")) $("captcha-copy").disabled = !state.captcha;
+    if ($("captcha-simulate")) $("captcha-simulate").disabled = !state.captcha;
+  }
 }
 
 function tierChip(tier) {
@@ -373,12 +380,183 @@ function renderEvalDashboard(reports) {
   }).join("");
 }
 
+function renderCaptcha() {
+  const session = state.captcha;
+  const previousTier = $("captcha-tier")?.value || "";
+  const previousFamily = $("captcha-family")?.value || "";
+  const families = (state.meta?.families || []).map((family) =>
+    `<option value="${escapeHtml(family.id)}">Tier ${escapeHtml(family.tier)} · ${escapeHtml(family.id)}</option>`
+  ).join("");
+  const locked = !session || session.locked;
+  const credits = session ? session.credits : 0;
+  const challengeUrl = session ? `${window.location.origin}/c/${session.session_id}` : "";
+  $("view-captcha").innerHTML = `
+    <div class="hero">
+      <div>
+        <h2>Agent CAPTCHA</h2>
+        <p>Free users get a locked page and a copyable Challenge URL. Any agent can fetch the Markdown brief, solve the witness, and POST it back. Verification stays milliseconds.</p>
+      </div>
+    </div>
+    <div class="grid-2">
+      <article class="panel">
+        <h3>Gated content</h3>
+        <div class="gate ${locked ? "locked" : "unlocked"}" id="captcha-gate">
+          <strong>${locked ? "Locked" : "Unlocked"}</strong>
+          <p>${locked ? "Hand this Challenge URL to any agent to unlock." : "A valid witness was verified. Credits are topping up as the feed continues."}</p>
+        </div>
+        <div class="stack" style="margin-top:14px; max-width:none">
+          <label>Tier
+            <select id="captcha-tier">
+              <option value="">Any tier</option>
+              <option value="1">Tier 1</option>
+              <option value="2">Tier 2</option>
+              <option value="3">Tier 3</option>
+            </select>
+          </label>
+          <label>Template
+            <select id="captcha-family">
+              <option value="">Match tier</option>
+              ${families}
+            </select>
+          </label>
+          <div class="actions">
+            <button class="btn primary" id="captcha-start">Create challenge session</button>
+            <button class="btn" id="captcha-copy" ${session ? "" : "disabled"}>Copy Challenge URL</button>
+            <button class="btn" id="captcha-simulate" ${session ? "" : "disabled"}>Simulate Agent Submit</button>
+          </div>
+        </div>
+      </article>
+      <article class="panel">
+        <h3>Challenge feed</h3>
+        <div class="stat"><b id="captcha-credits">${escapeHtml(credits)}</b><span>access credits</span></div>
+        <p class="format captcha-status-line" id="captcha-status-line">${session ? `Session ${escapeHtml(session.session_id)} · ${locked ? "locked" : "unlocked"}` : "No session yet."}</p>
+        <label class="captcha-url-label">Challenge URL
+          <input id="captcha-url" readonly value="${escapeHtml(challengeUrl)}" />
+        </label>
+        <div id="captcha-challenge" class="empty" style="margin-top:12px">${session ? escapeHtml(session.challenge.title) + " · " + escapeHtml(session.challenge.id) : "Create a session to mint the first challenge."}</div>
+        <div id="captcha-history" class="check-list" style="margin-top:12px"></div>
+      </article>
+    </div>
+  `;
+  if ($("captcha-tier") && previousTier) $("captcha-tier").value = previousTier;
+  if ($("captcha-family") && previousFamily) $("captcha-family").value = previousFamily;
+  if (session) {
+    applyCaptchaStatus(session);
+  }
+}
+
+function renderCaptchaHistory(session) {
+  const root = $("captcha-history");
+  if (!root) return;
+  if (!session.history.length) {
+    root.innerHTML = `<div class="empty">No solved challenges yet.</div>`;
+    return;
+  }
+  root.innerHTML = session.history.map((item) => `
+    <div class="check ok">
+      <span class="dot"></span>
+      <div>
+        <strong>PASS · ${escapeHtml(item.title)}</strong>
+        <small>${escapeHtml(item.problem_id)}</small>
+      </div>
+      <time>${escapeHtml(item.latency_ms)} ms</time>
+    </div>
+  `).join("");
+}
+
+function applyCaptchaStatus(status) {
+  state.captcha = status;
+  const gate = $("captcha-gate");
+  if (!gate) {
+    renderCaptcha();
+    return;
+  }
+  const locked = Boolean(status.locked);
+  gate.className = `gate ${locked ? "locked" : "unlocked"}`;
+  gate.innerHTML = `<strong>${locked ? "Locked" : "Unlocked"}</strong><p>${locked ? "Hand this Challenge URL to any agent to unlock." : "A valid witness was verified. Credits are topping up as the feed continues."}</p>`;
+  if ($("captcha-credits")) $("captcha-credits").textContent = String(status.credits);
+  if ($("captcha-status-line")) $("captcha-status-line").textContent = `Session ${status.session_id} · ${locked ? "locked" : "unlocked"}`;
+  if ($("captcha-url")) $("captcha-url").value = `${window.location.origin}/c/${status.session_id}`;
+  if ($("captcha-copy")) $("captcha-copy").disabled = false;
+  if ($("captcha-simulate")) $("captcha-simulate").disabled = false;
+  if ($("captcha-challenge")) {
+    $("captcha-challenge").className = "panel";
+    $("captcha-challenge").innerHTML = `<strong>${escapeHtml(status.challenge.title)}</strong><p class="format">${escapeHtml(status.challenge.prompt)}</p>`;
+  }
+  renderCaptchaHistory(status);
+}
+
+async function pollCaptcha() {
+  if (!state.captcha) return;
+  try {
+    const status = await api(`/c/${encodeURIComponent(state.captcha.session_id)}/status`);
+    applyCaptchaStatus(status);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function startCaptchaPolling() {
+  clearInterval(state.captchaTimer);
+  state.captchaTimer = setInterval(() => {
+    if (state.view === "captcha") pollCaptcha();
+  }, 1000);
+}
+
+async function startCaptchaSession() {
+  setBusy(true);
+  try {
+    const body = {};
+    const tier = $("captcha-tier")?.value;
+    const family = $("captcha-family")?.value;
+    if (tier) body.tier = Number(tier);
+    if (family) body.family = family;
+    const status = await api("/api/captcha/sessions", { method: "POST", body: JSON.stringify(body) });
+    applyCaptchaStatus(status);
+    startCaptchaPolling();
+    toast("Challenge session created");
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function copyCaptchaUrl() {
+  const url = $("captcha-url")?.value;
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast("Challenge URL copied");
+  } catch (error) {
+    toast(url);
+  }
+}
+
+async function simulateCaptcha() {
+  if (!state.captcha) return;
+  setBusy(true);
+  try {
+    const result = await api(`/api/captcha/sessions/${encodeURIComponent(state.captcha.session_id)}/simulate`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    await pollCaptcha();
+    toast(result.ok ? `Solved in ${result.latency_ms} ms` : result.reason);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
 function renderViews() {
   renderExplore();
   renderPlayground();
   renderSoundness();
   renderGenerate();
   renderEval();
+  renderCaptcha();
 }
 
 function setView(view) {
@@ -505,6 +683,9 @@ document.addEventListener("click", async (event) => {
   if (event.target.id === "soundness-suite") await runSoundness("suite");
   if (event.target.id === "generate-btn") await runGenerate();
   if (event.target.id === "eval-btn") await runEval();
+  if (event.target.id === "captcha-start") await startCaptchaSession();
+  if (event.target.id === "captcha-copy") await copyCaptchaUrl();
+  if (event.target.id === "captcha-simulate") await simulateCaptcha();
 });
 
 $("filter-tier").addEventListener("change", () => loadSuite().catch((error) => toast(error.message)));

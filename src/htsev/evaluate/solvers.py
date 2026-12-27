@@ -106,6 +106,8 @@ class BaselineSolver:
                 payload = {"grid": []}
             elif family == "wide_subset_sum" or bundle.spec.id.startswith("t3-wide"):
                 payload = {"indices": [0]}
+            elif family in {"argon2_pow", "hybrid_preimage"} or "argon2" in bundle.spec.id or "hybrid" in bundle.spec.id:
+                payload = {"nonce": "0"}
             else:
                 payload = {}
         except TimeoutError:

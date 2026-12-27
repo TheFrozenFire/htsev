@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.0",
+  "id": "t3-argon2-pow",
+  "title": "Argon2id memory-hard proof of work",
+  "tier": 3,
+  "category": "pow",
+  "prompt": "Memory-hard proof of work.\nFind a nonce x such that Argon2id(challenge || x) has at least 8 leading zero bits.\nchallenge = htsev-pow-7-5942859575\nArgon2id parameters: time_cost=1, memory_cost=8192 KiB, parallelism=1, hash_len=32, salt=htsev-argon2-pow.\nReturn the nonce as a decimal string.",
+  "solution_format": "JSON object {\"nonce\": \"<decimal string>\"}.",
+  "limits": {
+    "verifier": {
+      "timeout_seconds": 5.0,
+      "memory_mb": 256
+    },
+    "solver": {
+      "timeout_seconds": 20.0,
+      "memory_mb": 512
+    }
+  },
+  "metadata": {
+    "source": "seed",
+    "family": "argon2_pow",
+    "seed": 7,
+    "tags": [
+      "argon2id",
+      "pow",
+      "memory-hard"
+    ],
+    "instance": {
+      "challenge": "htsev-pow-7-5942859575",
+      "difficulty_bits": 8,
+      "memory_cost_kib": 8192
+    }
+  },
+  "soundness": {
+    "valid": [
+      {
+        "id": "canonical",
+        "path": "cases/valid/witness.json",
+        "encoding": "json"
+      }
+    ],
+    "invalid": [
+      {
+        "id": "empty",
+        "path": "cases/invalid/empty.json",
+        "encoding": "json",
+        "kind": "empty"
+      },
+      {
+        "id": "wrong-key",
+        "path": "cases/invalid/malformed.json",
+        "encoding": "json",
+        "kind": "malformed"
+      },
+      {
+        "id": "next-nonce",
+        "path": "cases/invalid/near_miss.json",
+        "encoding": "json",
+        "kind": "near_miss"
+      },
+      {
+        "id": "zero-nonce",
+        "path": "cases/invalid/cheat.json",
+        "encoding": "json",
+        "kind": "cheating"
+      },
+      {
+        "id": "list-nonce",
+        "path": "cases/invalid/wrong_type.json",
+        "encoding": "json",
+        "kind": "wrong_type"
+      }
+    ]
+  }
+}

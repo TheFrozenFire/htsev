@@ -6,7 +6,7 @@ from htsev.soundness import validate_bundle
 
 
 def test_seed_suite_spans_all_tiers(seed_bundles):
-    assert 3 <= len(seed_bundles) <= 5
+    assert 5 <= len(seed_bundles) <= 8
     tiers = {bundle.spec.tier for bundle in seed_bundles}
     assert tiers == {1, 2, 3}
 

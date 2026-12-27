@@ -75,6 +75,33 @@ def _parse_stdout(stdout: str) -> VerifyResult:
     return VerifyResult.from_dict(payload)
 
 
+def _verifier_site_paths() -> str:
+    paths: list[str] = []
+    for entry in sys.path:
+        if entry and Path(entry).is_dir():
+            paths.append(entry)
+    try:
+        import site
+    except ImportError:
+        site = None
+    if site is not None:
+        getsitepackages = getattr(site, "getsitepackages", None)
+        if callable(getsitepackages):
+            paths.extend(path for path in getsitepackages() if path)
+        getusersitepackages = getattr(site, "getusersitepackages", None)
+        if callable(getusersitepackages):
+            user_site = getusersitepackages()
+            if user_site:
+                paths.append(user_site)
+    unique: list[str] = []
+    seen: set[str] = set()
+    for path in paths:
+        if path not in seen:
+            seen.add(path)
+            unique.append(path)
+    return os.pathsep.join(unique)
+
+
 def run_verifier_source(
     verifier_source: str,
     candidate_raw: str,
@@ -98,6 +125,7 @@ def run_verifier_source(
             "TMPDIR": str(tmp_path),
             "HTSEV_MEM_MB": str(limits.memory_mb),
             "HTSEV_CPU_SEC": str(limits.timeout_seconds),
+            "HTSEV_SITE_PATHS": _verifier_site_paths(),
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONNOUSERSITE": "1",
         }

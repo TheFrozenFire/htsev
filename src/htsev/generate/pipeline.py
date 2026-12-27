@@ -67,7 +67,7 @@ class GenerateResult:
 LLM_SYSTEM = """You generate Hard-to-Solve, Easy-to-Verify problem bundles.
 Return a single JSON object with keys:
 - spec: problem.json object using schema_version "1.0"
-- verifier_source: complete stdlib-only Python verifier
+- verifier_source: complete self-contained Python verifier (stdlib, plus argon2 only for PoW families)
 - files: object mapping relative case paths to file contents as strings
 
 The verifier must:

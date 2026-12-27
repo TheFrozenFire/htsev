@@ -21,6 +21,7 @@ from htsev.web.api import (
     handle_soundness,
     handle_verify,
 )
+from htsev.web.captcha import CaptchaStore, challenge_brief, challenge_markdown
 from htsev.web.catalog import Catalog
 
 MAX_BODY_BYTES = 80_000
@@ -55,6 +56,7 @@ class HtsevServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], catalog: Catalog, assets: Path) -> None:
         super().__init__(address, HtsevHandler)
         self.catalog = catalog
+        self.captcha = CaptchaStore(catalog)
         self.assets = assets.resolve()
 
 
@@ -79,6 +81,9 @@ class HtsevHandler(BaseHTTPRequestHandler):
         try:
             if path.startswith("/api/"):
                 self._handle_api(path, parse_qs(parsed.query), head_only=head_only)
+                return
+            if path.startswith("/c/"):
+                self._handle_challenge(path, parse_qs(parsed.query), head_only=head_only)
                 return
             self._handle_static(path, head_only=head_only)
         except ApiError as exc:
@@ -142,6 +147,61 @@ class HtsevHandler(BaseHTTPRequestHandler):
         if self.command == "POST" and path == "/api/eval":
             self._send_json(200, handle_eval(catalog, self._read_json()), head_only=head_only)
             return
+        if self.command == "POST" and path == "/api/captcha/sessions":
+            body = self._read_json()
+            if not isinstance(body, dict):
+                raise ApiError(400, "JSON body must be an object")
+            tier = body.get("tier")
+            family = body.get("family")
+            if tier is not None:
+                tier = int(tier)
+            session = self.server.captcha.create(tier=tier, family=family)
+            status = session.to_status(catalog)
+            status["challenge_url"] = f"{self._base_url()}/c/{session.session_id}"
+            self._send_json(200, status, head_only=head_only)
+            return
+        if path.startswith("/api/captcha/sessions/"):
+            rest = path[len("/api/captcha/sessions/") :]
+            parts = [part for part in rest.split("/") if part]
+            if self.command == "POST" and len(parts) == 2 and parts[1] == "simulate":
+                result = self.server.captcha.simulate(parts[0])
+                self._send_json(200, result, head_only=head_only)
+                return
+        raise ApiError(404, "not found")
+
+    def _base_url(self) -> str:
+        host = self.headers.get("Host") or "127.0.0.1"
+        return f"http://{host}"
+
+    def _wants_json(self, query: dict[str, list[str]]) -> bool:
+        if query.get("format", [""])[-1] == "json":
+            return True
+        accept = (self.headers.get("Accept") or "").lower()
+        return "application/json" in accept and "text/markdown" not in accept
+
+    def _handle_challenge(self, path: str, query: dict[str, list[str]], head_only: bool) -> None:
+        parts = [part for part in path.split("/") if part]
+        if len(parts) < 2:
+            raise ApiError(404, "not found")
+        session_id = parts[1]
+        session = self.server.captcha.get(session_id)
+        catalog = self.server.catalog
+        if self.command == "GET" and len(parts) == 2:
+            if self._wants_json(query):
+                self._send_json(200, challenge_brief(session, catalog, self._base_url()), head_only=head_only)
+                return
+            markdown = challenge_markdown(session, catalog, self._base_url())
+            self._send_text(200, markdown, "text/markdown; charset=utf-8", head_only=head_only)
+            return
+        if self.command == "GET" and parts[2:] == ["status"]:
+            payload = session.to_status(catalog)
+            payload["challenge_url"] = f"{self._base_url()}/c/{session.session_id}"
+            self._send_json(200, payload, head_only=head_only)
+            return
+        if self.command == "POST" and parts[2:] == ["submit"]:
+            result = self.server.captcha.submit(session_id, self._read_json())
+            self._send_json(200, result, head_only=head_only)
+            return
         raise ApiError(404, "not found")
 
     def _handle_static(self, path: str, head_only: bool) -> None:
@@ -159,6 +219,16 @@ class HtsevHandler(BaseHTTPRequestHandler):
         content_type = STATIC_TYPES.get(suffix, "application/octet-stream")
         data = target.read_bytes()
         self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(data)
+
+    def _send_text(self, status: int, text: str, content_type: str, head_only: bool = False) -> None:
+        data = text.encode("utf-8")
+        self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")

@@ -27,7 +27,7 @@ def main():
     json.dump(verify(candidate), sys.stdout)
 
 
-NUMBERS = [7, 10, 11, 13, 18, 24, 26, 32, 37, 38]
+NUMBERS = [10, 24, 38, 11, 18, 26, 7, 32, 13, 37]
 MUST_A = 13
 MUST_B = 26
 

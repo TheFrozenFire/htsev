@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.0",
+  "id": "t3-hybrid-preimage",
+  "title": "Hybrid constrained Argon2id preimage",
+  "tier": 3,
+  "category": "pow",
+  "prompt": "Hybrid constrained preimage.\nFind a decimal nonce x such that:\n- x has at least 3 digits;\n- the decimal digits of x sum to 26;\n- Argon2id(challenge || x) has at least 8 leading zero bits.\nchallenge = htsev-hybrid-13-6407400315\nArgon2id parameters: time_cost=1, memory_cost=8192 KiB, parallelism=1, hash_len=32, salt=htsev-argon2-pow.",
+  "solution_format": "JSON object {\"nonce\": \"<decimal string>\"}.",
+  "limits": {
+    "verifier": {
+      "timeout_seconds": 5.0,
+      "memory_mb": 256
+    },
+    "solver": {
+      "timeout_seconds": 25.0,
+      "memory_mb": 512
+    }
+  },
+  "metadata": {
+    "source": "seed",
+    "family": "hybrid_preimage",
+    "seed": 13,
+    "tags": [
+      "argon2id",
+      "hybrid",
+      "preimage"
+    ],
+    "instance": {
+      "challenge": "htsev-hybrid-13-6407400315",
+      "difficulty_bits": 8,
+      "digit_sum": 26
+    }
+  },
+  "soundness": {
+    "valid": [
+      {
+        "id": "canonical",
+        "path": "cases/valid/witness.json",
+        "encoding": "json"
+      }
+    ],
+    "invalid": [
+      {
+        "id": "empty",
+        "path": "cases/invalid/empty.json",
+        "encoding": "json",
+        "kind": "empty"
+      },
+      {
+        "id": "wrong-key",
+        "path": "cases/invalid/malformed.json",
+        "encoding": "json",
+        "kind": "malformed"
+      },
+      {
+        "id": "tweaked-digit",
+        "path": "cases/invalid/near_miss.json",
+        "encoding": "json",
+        "kind": "near_miss"
+      },
+      {
+        "id": "short-cheat",
+        "path": "cases/invalid/cheat.json",
+        "encoding": "json",
+        "kind": "cheating"
+      },
+      {
+        "id": "bool-nonce",
+        "path": "cases/invalid/wrong_type.json",
+        "encoding": "json",
+        "kind": "wrong_type"
+      }
+    ]
+  }
+}
