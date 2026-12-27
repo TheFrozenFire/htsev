@@ -1,0 +1,7 @@
+{
+  "name": "htsev",
+  "private": true,
+  "devDependencies": {
+    "wrangler": "^4.60.0"
+  }
+}

@@ -17,8 +17,10 @@ This is a local CLI/library. It does not use Docker. Verifiers run in isolated s
 - `pytest` for the test suite
 
 ```bash
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,native]"
 ```
+
+`native` installs `argon2-cffi` and `psycopg`. The Worker bundle stays free of those native packages. On Cloudflare, Argon2id families are omitted from the random draw because the Worker runtime cannot load them.
 
 ## Difficulty tiers
 

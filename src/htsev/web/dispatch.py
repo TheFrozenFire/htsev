@@ -19,8 +19,9 @@ from htsev.web.api import (
     handle_verify,
     simulate_enabled,
 )
+from htsev.web.blocking import run_blocking
 from htsev.web.limits import RateLimiter, client_ip
-from htsev.web.captcha import CaptchaStore, challenge_brief, challenge_markdown
+from htsev.web.captcha import CaptchaStore, achallenge_brief, achallenge_markdown
 from htsev.web.catalog import Catalog
 from htsev.web.origin import public_base_url
 from htsev.web.server_paths import default_generated_dir, default_store_path, static_dir
@@ -70,15 +71,24 @@ class ShowcaseApp:
         headers: Mapping[str, str] | HeaderMap | None,
         body: bytes,
     ) -> tuple[int, str, bytes, dict[str, str]]:
+        return run_blocking(self.ahandle(method, raw_path, headers, body))
+
+    async def ahandle(
+        self,
+        method: str,
+        raw_path: str,
+        headers: Mapping[str, str] | HeaderMap | None,
+        body: bytes,
+    ) -> tuple[int, str, bytes, dict[str, str]]:
         header_map = headers if isinstance(headers, HeaderMap) else HeaderMap(headers)
         parsed = urlparse(raw_path)
         path = unquote(parsed.path)
         query = parse_qs(parsed.query)
         try:
             if path.startswith("/api/"):
-                return self._handle_api(method, path, query, header_map, body)
+                return await self._handle_api(method, path, query, header_map, body)
             if path.startswith("/c/"):
-                return self._handle_challenge(method, path, query, header_map, body)
+                return await self._handle_challenge(method, path, query, header_map, body)
             return self._handle_static(path)
         except ApiError as exc:
             extra = {}
@@ -88,6 +98,9 @@ class ShowcaseApp:
                 payload["retry_after"] = exc.retry_after
             return _json_response(exc.status, payload, extra)
         except Exception:
+            import traceback
+
+            traceback.print_exc()
             return _json_response(500, {"error": "internal server error"})
 
     def _read_json(self, headers: HeaderMap, body: bytes) -> Any:
@@ -107,7 +120,7 @@ class ShowcaseApp:
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ApiError(400, "request body must be JSON") from exc
 
-    def _handle_api(
+    async def _handle_api(
         self,
         method: str,
         path: str,
@@ -122,7 +135,7 @@ class ShowcaseApp:
         if method == "GET" and path == "/api/meta":
             return _json_response(200, handle_meta())
         if method == "POST" and path == "/api/captcha/sessions":
-            self.limiter.check(client_ip(headers), "captcha")
+            await self.limiter.check(client_ip(headers), "captcha")
             payload = self._read_json(headers, body)
             if not isinstance(payload, dict):
                 raise ApiError(400, "JSON body must be an object")
@@ -133,8 +146,8 @@ class ShowcaseApp:
                 tier = int(tier)
             if problem_id is not None:
                 problem_id = str(problem_id)
-            session = self.captcha.create(tier=tier, family=family, problem_id=problem_id)
-            status = session.to_status(catalog)
+            session = await self.captcha.create(tier=tier, family=family, problem_id=problem_id)
+            status = await session.to_status(catalog)
             status["challenge_url"] = f"{self._base_url(headers)}/c/{session.session_id}"
             return _json_response(200, status)
         if path.startswith("/api/captcha/sessions/"):
@@ -143,7 +156,7 @@ class ShowcaseApp:
             if method == "POST" and len(parts) == 2 and parts[1] == "simulate":
                 if not simulate_enabled():
                     raise ApiError(404, "not found")
-                result = self.captcha.simulate(parts[0])
+                result = await self.captcha.simulate(parts[0])
                 return _json_response(200, result)
         raise ApiError(404, "not found")
 
@@ -156,7 +169,7 @@ class ShowcaseApp:
         accept = headers.get("Accept").lower()
         return "application/json" in accept and "text/markdown" not in accept
 
-    def _handle_challenge(
+    async def _handle_challenge(
         self,
         method: str,
         path: str,
@@ -168,21 +181,21 @@ class ShowcaseApp:
         if len(parts) < 2:
             raise ApiError(404, "not found")
         session_id = parts[1]
-        session = self.captcha.get(session_id)
+        session = await self.captcha.get(session_id)
         catalog = self.catalog
         base_url = self._base_url(headers)
         if method == "GET" and len(parts) == 2:
             if self._wants_json(query, headers):
-                return _json_response(200, challenge_brief(session, catalog, base_url))
-            markdown = challenge_markdown(session, catalog, base_url)
+                return _json_response(200, await achallenge_brief(session, catalog, base_url))
+            markdown = await achallenge_markdown(session, catalog, base_url)
             return 200, "text/markdown; charset=utf-8", markdown.encode("utf-8"), {}
         if method == "GET" and parts[2:] == ["status"]:
-            payload = session.to_status(catalog)
+            payload = await session.to_status(catalog)
             payload["challenge_url"] = f"{base_url}/c/{session.session_id}"
             return _json_response(200, payload)
         if method == "POST" and parts[2:] == ["submit"]:
-            self.limiter.check(client_ip(headers), "submit")
-            result = self.captcha.submit(session_id, self._read_json(headers, body))
+            await self.limiter.check(client_ip(headers), "submit")
+            result = await self.captcha.submit(session_id, self._read_json(headers, body))
             return _json_response(200, result)
         raise ApiError(404, "not found")
 

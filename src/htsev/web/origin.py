@@ -44,7 +44,7 @@ def public_base_url(headers: Mapping[str, str]) -> str:
     proto = _first_header(headers, "X-Forwarded-Proto").lower()
     hostname = _host_name(host)
 
-    if hostname.endswith(".apps.grok.bot"):
+    if hostname.endswith(".apps.grok.bot") or hostname.endswith(".workers.dev"):
         return f"https://{hostname}"
     if hostname.endswith(".vercel.app") or hostname.endswith(".grok.bot"):
         return CANONICAL_PUBLIC_ORIGIN

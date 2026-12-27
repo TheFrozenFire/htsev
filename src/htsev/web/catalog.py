@@ -11,6 +11,7 @@ from typing import Any
 
 from htsev.bundle import ProblemBundle, default_suite_dir, load_bundle, load_suite, read_case
 from htsev.schema import SchemaError
+from htsev.web.blocking import resolve, run_blocking
 from htsev.web.store import DurableStore
 
 PROBLEM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
@@ -32,13 +33,19 @@ class Catalog:
         self._lock = threading.Lock()
 
     def is_hidden(self, problem_id: str) -> bool:
+        return run_blocking(self.ais_hidden(problem_id))
+
+    async def ais_hidden(self, problem_id: str) -> bool:
         if problem_id.startswith(HIDDEN_PREFIX):
             return True
-        if self.store is not None and self.store.bundle_hidden(problem_id):
+        if self.store is not None and await resolve(self.store.bundle_hidden(problem_id)):
             return True
         return False
 
     def list_bundles(self, *, include_hidden: bool = False) -> list[tuple[ProblemBundle, str]]:
+        return run_blocking(self.alist_bundles(include_hidden=include_hidden))
+
+    async def alist_bundles(self, *, include_hidden: bool = False) -> list[tuple[ProblemBundle, str]]:
         items: list[tuple[ProblemBundle, str]] = []
         for bundle in load_suite(self.seed_dir):
             items.append((bundle, "seed"))
@@ -46,25 +53,28 @@ class Catalog:
         if self.generated_dir.is_dir():
             for child in sorted(self.generated_dir.iterdir()):
                 if child.is_dir() and (child / "problem.json").is_file():
-                    if not include_hidden and self.is_hidden(child.name):
+                    if not include_hidden and await self.ais_hidden(child.name):
                         continue
                     items.append((load_bundle(child), "generated"))
                     seen.add(child.name)
         if include_hidden and self.store is not None:
-            for problem_id, hidden, _created in self.store.list_bundles():
+            for problem_id, hidden, _created in await resolve(self.store.list_bundles()):
                 if problem_id in seen:
                     continue
                 if hidden or problem_id.startswith(HIDDEN_PREFIX):
                     try:
-                        items.append(self.get(problem_id, include_hidden=True))
+                        items.append(await self.aget(problem_id, include_hidden=True))
                     except FileNotFoundError:
                         continue
         return items
 
     def get(self, problem_id: str, *, include_hidden: bool = True) -> tuple[ProblemBundle, str]:
+        return run_blocking(self.aget(problem_id, include_hidden=include_hidden))
+
+    async def aget(self, problem_id: str, *, include_hidden: bool = True) -> tuple[ProblemBundle, str]:
         if not PROBLEM_ID_RE.match(problem_id):
             raise FileNotFoundError(problem_id)
-        if not include_hidden and self.is_hidden(problem_id):
+        if not include_hidden and await self.ais_hidden(problem_id):
             raise FileNotFoundError(problem_id)
         seed_path = self.seed_dir / problem_id
         if seed_path.is_dir():
@@ -73,13 +83,16 @@ class Catalog:
         if generated_path.is_dir() and (generated_path / "problem.json").is_file():
             return load_bundle(generated_path), "generated"
         if self.store is not None:
-            files = self.store.load_bundle(problem_id)
+            files = await resolve(self.store.load_bundle(problem_id))
             if files:
                 self._materialize(problem_id, files)
                 return load_bundle(generated_path), "generated"
         raise FileNotFoundError(problem_id)
 
     def persist_generated(self, problem_id: str, *, hidden: bool = False) -> None:
+        run_blocking(self.apersist_generated(problem_id, hidden=hidden))
+
+    async def apersist_generated(self, problem_id: str, *, hidden: bool = False) -> None:
         if self.store is None:
             return
         root = self.generated_dir / problem_id
@@ -89,9 +102,14 @@ class Catalog:
         for path in root.rglob("*"):
             if path.is_file():
                 files[str(path.relative_to(root))] = path.read_text(encoding="utf-8")
-        self.store.save_bundle(problem_id, files, hidden=hidden or problem_id.startswith(HIDDEN_PREFIX))
+        await resolve(
+            self.store.save_bundle(problem_id, files, hidden=hidden or problem_id.startswith(HIDDEN_PREFIX))
+        )
 
     def prune_generated(self, *, keep_ids: set[str] | None = None) -> None:
+        run_blocking(self.aprune_generated(keep_ids=keep_ids))
+
+    async def aprune_generated(self, *, keep_ids: set[str] | None = None) -> None:
         keep = set(keep_ids or ())
         entries: list[tuple[float, str]] = []
         if self.generated_dir.is_dir():
@@ -99,7 +117,7 @@ class Catalog:
                 if child.is_dir() and (child / "problem.json").is_file():
                     entries.append((child.stat().st_mtime, child.name))
         if self.store is not None:
-            for problem_id, _hidden, created_at in self.store.list_bundles():
+            for problem_id, _hidden, created_at in await resolve(self.store.list_bundles()):
                 if problem_id not in {item[1] for item in entries}:
                     entries.append((created_at, problem_id))
         entries.sort()
@@ -110,15 +128,15 @@ class Catalog:
                 break
             if problem_id in keep:
                 continue
-            self._delete_generated(problem_id)
+            await self._adelete_generated(problem_id)
             removed += 1
 
-    def _delete_generated(self, problem_id: str) -> None:
+    async def _adelete_generated(self, problem_id: str) -> None:
         root = self.generated_dir / problem_id
         if root.is_dir():
             shutil.rmtree(root, ignore_errors=True)
         if self.store is not None:
-            self.store.delete_bundle(problem_id)
+            await resolve(self.store.delete_bundle(problem_id))
 
     def _materialize(self, problem_id: str, files: dict[str, str]) -> None:
         root = self.generated_dir / problem_id

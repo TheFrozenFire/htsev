@@ -7,6 +7,7 @@ import time
 from typing import Mapping
 
 from htsev.web.api import ApiError
+from htsev.web.blocking import resolve
 from htsev.web.store import DurableStore
 
 DEFAULT_LIMITS = {
@@ -23,7 +24,13 @@ def client_ip(headers: Mapping[str, str]) -> str:
     forwarded = ""
     getter = getattr(headers, "get", None)
     if callable(getter):
-        forwarded = str(getter("X-Forwarded-For") or getter("X-Real-IP") or getter("Client-IP") or "")
+        forwarded = str(
+            getter("CF-Connecting-IP")
+            or getter("X-Forwarded-For")
+            or getter("X-Real-IP")
+            or getter("Client-IP")
+            or ""
+        )
     if forwarded:
         return forwarded.split(",")[0].strip() or "unknown"
     return "unknown"
@@ -40,8 +47,8 @@ class RateLimiter:
     def __init__(self, store: DurableStore) -> None:
         self.store = store
 
-    def check(self, ip: str, bucket: str) -> None:
+    async def check(self, ip: str, bucket: str) -> None:
         limit, window = limit_for(bucket)
-        allowed, retry_after = self.store.hit_rate_limit(ip, bucket, limit, window, time.time())
+        allowed, retry_after = await resolve(self.store.hit_rate_limit(ip, bucket, limit, window, time.time()))
         if not allowed:
             raise ApiError(429, "rate limit exceeded", retry_after=retry_after)

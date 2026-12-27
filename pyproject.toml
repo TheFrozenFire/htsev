@@ -10,10 +10,14 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "htsev contributors" }]
-dependencies = ["argon2-cffi>=23.1", "psycopg[binary]>=3.1"]
+dependencies = []
 
 [project.optional-dependencies]
+native = ["argon2-cffi>=23.1", "psycopg[binary]>=3.1"]
 dev = ["pytest>=8.0"]
+
+[dependency-groups]
+edge = ["workers-py", "workers-runtime-sdk"]
 
 [project.scripts]
 htsev = "htsev.cli:main"

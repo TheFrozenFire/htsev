@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import secrets
 import shutil
-import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -17,6 +17,7 @@ from htsev.generate.pipeline import GenerateRequest, generate_problems
 from htsev.generate.templates import FAMILY_TIERS, families_for_tier
 from htsev.runner import run_verifier
 from htsev.web.api import ApiError, simulate_enabled
+from htsev.web.blocking import resolve, run_blocking
 from htsev.web.catalog import HIDDEN_PREFIX, Catalog
 from htsev.web.store import DurableStore
 
@@ -71,9 +72,9 @@ class CaptchaSession:
             created_at=float(payload.get("created_at") or time.time()),
         )
 
-    def to_status(self, catalog: Catalog) -> dict[str, Any]:
+    async def to_status(self, catalog: Catalog) -> dict[str, Any]:
         try:
-            bundle, source = catalog.get(self.current_problem_id)
+            bundle, source = await catalog.aget(self.current_problem_id)
         except FileNotFoundError as exc:
             raise ApiError(404, f"unknown challenge {self.current_problem_id}") from exc
         return {
@@ -104,14 +105,14 @@ class CaptchaStore:
         self.catalog = catalog
         self.store = store
         self._sessions: dict[str, CaptchaSession] = {}
-        self._lock = threading.Lock()
+        self._lock = asyncio.Lock()
 
-    def _save(self, session: CaptchaSession) -> None:
+    async def _save(self, session: CaptchaSession) -> None:
         self._sessions[session.session_id] = session
         if self.store is not None:
-            self.store.save_session(session.to_record())
+            await resolve(self.store.save_session(session.to_record()))
 
-    def create(
+    async def create(
         self,
         *,
         tier: int | None = None,
@@ -121,13 +122,14 @@ class CaptchaStore:
         session_id = secrets.token_urlsafe(12)
         if problem_id:
             try:
-                bundle, _source = self.catalog.get(str(problem_id), include_hidden=False)
+                bundle, _source = await self.catalog.aget(str(problem_id), include_hidden=False)
             except FileNotFoundError as exc:
                 raise ApiError(404, f"unknown problem {problem_id}") from exc
             family = str(bundle.spec.metadata.get("family") or "")
             if family not in FAMILY_TIERS:
                 raise ApiError(400, f"problem {problem_id} has no mintable family")
-            minted_id = self._mint_challenge(tier=bundle.spec.tier, family=family)
+            _require_runtime_family(family)
+            minted_id = await self._mint_challenge(tier=bundle.spec.tier, family=family)
             session = CaptchaSession(
                 session_id=session_id,
                 tier=bundle.spec.tier,
@@ -135,55 +137,60 @@ class CaptchaStore:
                 current_problem_id=minted_id,
                 pinned=True,
             )
-            with self._lock:
-                self._save(session)
-            self._cleanup()
+            async with self._lock:
+                await self._save(session)
+            await self._acleanup()
             return session
         if family is not None and family not in FAMILY_TIERS:
             raise ApiError(400, f"unknown family {family}")
+        _require_runtime_family(family)
         if tier is not None and tier not in (1, 2, 3):
             raise ApiError(400, "tier must be 1, 2, or 3")
         if family and tier and FAMILY_TIERS[family] != tier:
             raise ApiError(400, "family does not belong to the selected tier")
-        minted_id = self._mint_challenge(tier=tier, family=family)
+        minted_id = await self._mint_challenge(tier=tier, family=family)
         session = CaptchaSession(
             session_id=session_id,
             tier=tier,
             family=family,
             current_problem_id=minted_id,
         )
-        with self._lock:
-            self._save(session)
-        self._cleanup()
+        async with self._lock:
+            await self._save(session)
+        await self._acleanup()
         return session
 
-    def get(self, session_id: str) -> CaptchaSession:
+    async def get(self, session_id: str) -> CaptchaSession:
         if not SESSION_ID_RE.match(session_id):
             raise ApiError(404, "unknown session")
-        with self._lock:
-            if self.store is not None:
-                record = self.store.load_session(session_id)
-                if record is None:
-                    raise ApiError(404, "unknown session")
-                session = CaptchaSession.from_record(record)
-                self._sessions[session_id] = session
-            else:
-                session = self._sessions.get(session_id)
-        if session is None:
-            raise ApiError(404, "unknown session")
+        async with self._lock:
+            session = await self._load(session_id)
         if time.time() - session.created_at > SESSION_TTL_SECONDS:
             raise ApiError(404, "unknown session")
         return session
 
-    def submit(self, session_id: str, payload: Any) -> dict[str, Any]:
-        session = self.get(session_id)
+    async def _load(self, session_id: str) -> CaptchaSession:
+        if self.store is not None:
+            record = await resolve(self.store.load_session(session_id))
+            if record is None:
+                raise ApiError(404, "unknown session")
+            session = CaptchaSession.from_record(record)
+            self._sessions[session_id] = session
+            return session
+        session = self._sessions.get(session_id)
+        if session is None:
+            raise ApiError(404, "unknown session")
+        return session
+
+    async def submit(self, session_id: str, payload: Any) -> dict[str, Any]:
+        session = await self.get(session_id)
         if session.pinned and session.unlocked:
             raise ApiError(409, "challenge already solved")
         if session.attempts >= MAX_ATTEMPTS_PER_CHALLENGE:
             raise ApiError(429, "too many attempts for this challenge", retry_after=SESSION_TTL_SECONDS)
         candidate_raw = _candidate_raw(payload)
         try:
-            bundle, _source = self.catalog.get(session.current_problem_id)
+            bundle, _source = await self.catalog.aget(session.current_problem_id)
         except FileNotFoundError as exc:
             raise ApiError(404, f"unknown challenge {session.current_problem_id}") from exc
         run = run_verifier(bundle, candidate_raw=candidate_raw)
@@ -206,10 +213,10 @@ class CaptchaStore:
             "title": bundle.spec.title,
         }
         if not result["ok"]:
-            with self._lock:
+            async with self._lock:
                 session.attempts += 1
                 session.last_result = snapshot
-                self._save(session)
+                await self._save(session)
                 unlocked = session.unlocked
                 credits = session.credits
                 attempts = session.attempts
@@ -218,7 +225,7 @@ class CaptchaStore:
             result["attempts"] = attempts
             return result
 
-        with self._lock:
+        async with self._lock:
             session.attempts += 1
             session.last_result = snapshot
             session.credits += 1
@@ -235,22 +242,22 @@ class CaptchaStore:
             if session.pinned:
                 next_id = session.current_problem_id
             else:
-                next_id = self._mint_challenge(tier=session.tier, family=session.family)
+                next_id = await self._mint_challenge(tier=session.tier, family=session.family)
                 session.current_problem_id = next_id
                 session.attempts = 0
-            self._save(session)
+            await self._save(session)
         result["unlocked"] = True
         result["credits"] = session.credits
         result["attempts"] = session.attempts
         result["next_problem_id"] = next_id
         return result
 
-    def simulate(self, session_id: str) -> dict[str, Any]:
+    async def simulate(self, session_id: str) -> dict[str, Any]:
         if not simulate_enabled():
             raise ApiError(404, "not found")
-        session = self.get(session_id)
+        session = await self.get(session_id)
         try:
-            bundle, _source = self.catalog.get(session.current_problem_id)
+            bundle, _source = await self.catalog.aget(session.current_problem_id)
         except FileNotFoundError as exc:
             raise ApiError(404, f"unknown challenge {session.current_problem_id}") from exc
         if bundle.spec.soundness is None or not bundle.spec.soundness.valid:
@@ -260,15 +267,19 @@ class CaptchaStore:
             payload = json.loads(witness)
         except json.JSONDecodeError as exc:
             raise ApiError(500, "planted witness is not JSON") from exc
-        return self.submit(session_id, payload)
+        return await self.submit(session_id, payload)
 
-    def _mint_challenge(self, *, tier: int | None, family: str | None) -> str:
+    async def _mint_challenge(self, *, tier: int | None, family: str | None) -> str:
         with self.catalog.lock():
             seed = secrets.randbits(62)
             chosen_family = family
             if chosen_family is None:
-                names = families_for_tier(tier)
+                names = _selectable_families(families_for_tier(tier))
+                if not names:
+                    raise ApiError(500, "no challenge family is available in this runtime")
                 chosen_family = names[secrets.randbelow(len(names))]
+            else:
+                _require_runtime_family(chosen_family)
             request = GenerateRequest(
                 out_dir=self.catalog.generated_dir,
                 count=1,
@@ -282,9 +293,12 @@ class CaptchaStore:
             result = generate_problems(request)
             if not result.ok or not result.items:
                 raise ApiError(500, result.errors[0] if result.errors else "challenge generation failed")
-            problem_id = self._hide_bundle(result.items[0].problem_id)
-            self.catalog.persist_generated(problem_id, hidden=True)
-            return problem_id
+            source_id = result.items[0].problem_id
+            problem_id = self._hide_bundle(source_id)
+        if self.store is not None:
+            await resolve(self.store.delete_bundle(source_id))
+        await self.catalog.apersist_generated(problem_id, hidden=True)
+        return problem_id
 
     def _hide_bundle(self, problem_id: str) -> str:
         source = self.catalog.generated_dir / problem_id
@@ -305,22 +319,23 @@ class CaptchaStore:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
         shutil.rmtree(source, ignore_errors=True)
-        if self.catalog.store is not None:
-            self.catalog.store.delete_bundle(problem_id)
         return hidden_id
 
     def _cleanup(self) -> None:
+        run_blocking(self._acleanup())
+
+    async def _acleanup(self) -> None:
         now = time.time()
         if self.store is not None:
-            self.store.delete_expired_sessions(now=now, ttl_seconds=SESSION_TTL_SECONDS)
-            keep = self.store.list_active_problem_ids(now=now, ttl_seconds=SESSION_TTL_SECONDS)
+            await resolve(self.store.delete_expired_sessions(now=now, ttl_seconds=SESSION_TTL_SECONDS))
+            keep = await resolve(self.store.list_active_problem_ids(now=now, ttl_seconds=SESSION_TTL_SECONDS))
         else:
             keep = {
                 session.current_problem_id
                 for session in self._sessions.values()
                 if now - session.created_at <= SESSION_TTL_SECONDS
             }
-        self.catalog.prune_generated(keep_ids=keep)
+        await self.catalog.aprune_generated(keep_ids=keep)
 
 
 def _candidate_raw(payload: Any) -> str:
@@ -336,8 +351,30 @@ def _candidate_raw(payload: Any) -> str:
     raise ApiError(400, "submit a JSON witness object")
 
 
-def challenge_brief(session: CaptchaSession, catalog: Catalog, base_url: str) -> dict[str, Any]:
-    payload = session.to_status(catalog)
+_EDGE_UNAVAILABLE = frozenset({"argon2_pow", "hybrid_preimage"})
+
+
+def _argon2_importable() -> bool:
+    try:
+        import argon2.low_level  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _selectable_families(names: list[str]) -> list[str]:
+    if _argon2_importable():
+        return names
+    return [name for name in names if name not in _EDGE_UNAVAILABLE]
+
+
+def _require_runtime_family(family: str | None) -> None:
+    if family and family in _EDGE_UNAVAILABLE and not _argon2_importable():
+        raise ApiError(400, f"family {family} is not available in this runtime")
+
+
+async def achallenge_brief(session: CaptchaSession, catalog: Catalog, base_url: str) -> dict[str, Any]:
+    payload = await session.to_status(catalog)
     submit_url = f"{base_url}/c/{session.session_id}/submit"
     example = _example_candidate(payload["challenge"]["solution_format"])
     payload["challenge_url"] = f"{base_url}/c/{session.session_id}"
@@ -352,9 +389,9 @@ def challenge_brief(session: CaptchaSession, catalog: Catalog, base_url: str) ->
     return payload
 
 
-def challenge_markdown(session: CaptchaSession, catalog: Catalog, base_url: str) -> str:
+async def achallenge_markdown(session: CaptchaSession, catalog: Catalog, base_url: str) -> str:
     try:
-        bundle, _source = catalog.get(session.current_problem_id)
+        bundle, _source = await catalog.aget(session.current_problem_id)
     except FileNotFoundError as exc:
         raise ApiError(404, f"unknown challenge {session.current_problem_id}") from exc
     submit_url = f"{base_url}/c/{session.session_id}/submit"

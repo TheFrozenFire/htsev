@@ -19,3 +19,10 @@ var/
 *.db-shm
 .mypy_cache/
 .ruff_cache/
+node_modules/
+python_modules/
+.venv-workers/
+.wrangler/
+.dev.vars
+.cloudflare/
+src/htsev/web/packed_data.py

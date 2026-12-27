@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "htsev",
+  "main": "src/entry.py",
+  "compatibility_date": "2026-12-27",
+  "compatibility_flags": ["python_workers"],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "limits": {
+    "cpu_ms": 30000
+  },
+  "placement": {
+    "mode": "targeted",
+    "region": "aws:us-west-1"
+  },
+  "rules": [
+    {
+      "type": "Text",
+      "globs": ["**/*.json", "**/*.html", "**/*.css", "**/*.js", "**/*.svg", "**/*.txt"],
+      "fallthrough": true
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "htsev-sessions",
+      "database_id": "a2e216ca-bfd9-4422-9111-d85e1bc2ef15"
+    }
+  ]
+}

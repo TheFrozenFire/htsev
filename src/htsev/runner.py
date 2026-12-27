@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import signal
@@ -103,6 +104,75 @@ def _verifier_site_paths() -> str:
             seen.add(path)
             unique.append(path)
     return os.pathsep.join(unique)
+
+
+def _use_inprocess() -> bool:
+    if os.environ.get("HTSEV_INPROCESS_VERIFIER") == "1":
+        return True
+    return sys.platform == "emscripten"
+
+
+def run_verifier_inprocess(
+    verifier_source: str,
+    candidate_raw: str,
+    limits: ResourceLimits,
+) -> VerifyRun:
+    """Run a verifier inside this interpreter.
+
+    Cloudflare Workers have no process spawn. The verifier is still our generated
+    checker: the candidate is data on stdin, not code.
+    """
+    started = time.perf_counter()
+    stdout_buf = io.StringIO()
+    stdin_buf = io.StringIO(candidate_raw)
+    previous_in, previous_out = sys.stdin, sys.stdout
+    try:
+        sys.stdin = stdin_buf
+        sys.stdout = stdout_buf
+        namespace: dict[str, Any] = {"__name__": "__main__"}
+        exec(compile(verifier_source, "<htsev-verifier>", "exec"), namespace)
+    except Exception as exc:
+        latency = time.perf_counter() - started
+        return VerifyRun(
+            ok=False,
+            code="error",
+            reason=f"verifier failed: {exc}",
+            latency_seconds=latency,
+            error=str(exc),
+        )
+    finally:
+        sys.stdin = previous_in
+        sys.stdout = previous_out
+    latency = time.perf_counter() - started
+    if latency > limits.timeout_seconds:
+        return VerifyRun(
+            ok=False,
+            code="error",
+            reason=f"verifier timed out after {limits.timeout_seconds:.3f}s",
+            latency_seconds=latency,
+            timed_out=True,
+            error="timeout",
+            stdout=stdout_buf.getvalue(),
+        )
+    try:
+        result = _parse_stdout(stdout_buf.getvalue())
+    except SchemaError as exc:
+        return VerifyRun(
+            ok=False,
+            code="error",
+            reason=str(exc),
+            latency_seconds=latency,
+            stdout=stdout_buf.getvalue(),
+            error="bad_output",
+        )
+    return VerifyRun(
+        ok=result.ok,
+        code=result.code,
+        reason=result.reason,
+        metrics=result.metrics,
+        latency_seconds=latency,
+        stdout=stdout_buf.getvalue(),
+    )
 
 
 def run_verifier_source(
@@ -234,6 +304,8 @@ def run_verifier(
         else:
             candidate_raw = candidate_stdin(candidate)
     source = bundle.verifier_path.read_text(encoding="utf-8")
+    if _use_inprocess():
+        return run_verifier_inprocess(source, candidate_raw, limits or bundle.spec.verifier_limits)
     acquired = _VERIFY_SLOTS.acquire(timeout=_VERIFY_WAIT_SECONDS)
     if not acquired:
         return VerifyRun(
