@@ -12,6 +12,7 @@ venv/
 htmlcov/
 eval-out/
 generated/
+htsev-captcha/
 var/
 .mypy_cache/
 .ruff_cache/

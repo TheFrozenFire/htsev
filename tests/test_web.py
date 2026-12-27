@@ -120,6 +120,69 @@ def test_generate_and_eval_endpoints(web_server: str):
     assert solvers["naive"]["passed"] == 0
 
 
+def test_captcha_feed_hides_witness(web_server: str):
+    status, issued = _post(
+        web_server + "/api/captcha",
+        {"family": "balanced_partition", "tier": 1, "seed": 9},
+    )
+    assert status == 200
+    challenge_id = issued["challenge_id"]
+    encoded = json.dumps(issued)
+    assert "verifier_source" not in encoded
+    assert "seed" not in issued
+    assert "cases" not in issued["problem"]
+    status, again = _post(
+        web_server + "/api/captcha",
+        {"family": "balanced_partition", "tier": 1, "seed": 9},
+    )
+    assert status == 200
+    assert again["problem"]["prompt"] != issued["problem"]["prompt"]
+    assert issued["problem"]["prompt"]
+    assert issued["accepted"] is False
+
+    status, shown = _get(web_server + f"/api/captcha/{challenge_id}")
+    assert status == 200
+    assert shown["problem"]["id"] == issued["problem"]["id"]
+    assert "verifier_source" not in json.dumps(shown)
+
+    status, listed = _get(web_server + "/api/problems")
+    assert status == 200
+    assert all(item["id"] != challenge_id for item in listed["problems"])
+
+    status, rejected = _post(
+        web_server + f"/api/captcha/{challenge_id}/submit",
+        {"candidate": "{}"},
+    )
+    assert status == 200
+    assert rejected["ok"] is False
+    assert rejected["attempts"] == 1
+
+    status, missing = _post(web_server + "/api/captcha/not-an-id/submit", {"candidate": "{}"})
+    assert status == 404
+    assert "error" in missing
+
+    for _ in range(4):
+        status, graded = _post(
+            web_server + f"/api/captcha/{challenge_id}/submit",
+            {"candidate": "{}"},
+        )
+        assert status == 200
+        assert graded["ok"] is False
+    status, closed = _post(
+        web_server + f"/api/captcha/{challenge_id}/submit",
+        {"candidate": "{}"},
+    )
+    assert status == 409
+    assert closed["error"] == "attempt limit reached"
+
+
+def test_static_files_match_repo_root():
+    root = Path(__file__).resolve().parents[1]
+    packaged = root / "src" / "htsev" / "web" / "static"
+    for name in ("index.html", "app.js", "styles.css", "favicon.svg"):
+        assert (root / name).read_bytes() == (packaged / name).read_bytes()
+
+
 def test_unknown_problem_is_404(web_server: str):
     with pytest.raises(urllib.error.HTTPError) as exc:
         _get(web_server + "/api/problems/does-not-exist")

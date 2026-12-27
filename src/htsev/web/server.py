@@ -10,9 +10,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from htsev.captcha import ChallengeStore
 from htsev.web.api import (
     ApiError,
     dumps,
+    handle_captcha_issue,
+    handle_captcha_show,
+    handle_captcha_submit,
     handle_detail,
     handle_eval,
     handle_generate,
@@ -52,10 +56,17 @@ def static_dir() -> Path:
 
 
 class HtsevServer(ThreadingHTTPServer):
-    def __init__(self, address: tuple[str, int], catalog: Catalog, assets: Path) -> None:
+    def __init__(
+        self,
+        address: tuple[str, int],
+        catalog: Catalog,
+        assets: Path,
+        challenges: ChallengeStore,
+    ) -> None:
         super().__init__(address, HtsevHandler)
         self.catalog = catalog
         self.assets = assets.resolve()
+        self.challenges = challenges
 
 
 class HtsevHandler(BaseHTTPRequestHandler):
@@ -142,6 +153,30 @@ class HtsevHandler(BaseHTTPRequestHandler):
         if self.command == "POST" and path == "/api/eval":
             self._send_json(200, handle_eval(catalog, self._read_json()), head_only=head_only)
             return
+        if self.command == "POST" and path == "/api/captcha":
+            self._send_json(
+                200,
+                handle_captcha_issue(self.server.challenges, self._read_json()),
+                head_only=head_only,
+            )
+            return
+        if path.startswith("/api/captcha/"):
+            rest = path[len("/api/captcha/") :]
+            parts = [part for part in rest.split("/") if part]
+            if len(parts) == 1 and self.command == "GET":
+                self._send_json(
+                    200,
+                    handle_captcha_show(self.server.challenges, parts[0]),
+                    head_only=head_only,
+                )
+                return
+            if len(parts) == 2 and parts[1] == "submit" and self.command == "POST":
+                self._send_json(
+                    200,
+                    handle_captcha_submit(self.server.challenges, parts[0], self._read_json()),
+                    head_only=head_only,
+                )
+                return
         raise ApiError(404, "not found")
 
     def _handle_static(self, path: str, head_only: bool) -> None:
@@ -183,9 +218,12 @@ def create_server(
     *,
     generated_dir: Path | None = None,
     assets: Path | None = None,
+    captcha_dir: Path | None = None,
 ) -> HtsevServer:
-    catalog = Catalog(generated_dir or default_generated_dir())
-    return HtsevServer((host, port), catalog, assets or static_dir())
+    generated = (generated_dir or default_generated_dir()).resolve()
+    catalog = Catalog(generated)
+    challenges = ChallengeStore(captcha_dir or generated.parent / "captcha")
+    return HtsevServer((host, port), catalog, assets or static_dir(), challenges)
 
 
 def main(argv: list[str] | None = None) -> int:

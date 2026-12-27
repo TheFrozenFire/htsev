@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import secrets
 from typing import Any
 
 from htsev.bundle import read_case
+from htsev.captcha import CaptchaError, ChallengeStore
 from htsev.evaluate.harness import evaluate_suite
 from htsev.evaluate.solvers import build_solver
 from htsev.generate.pipeline import GenerateRequest, generate_problems
@@ -242,6 +244,48 @@ def handle_eval(catalog: Catalog, payload: Any) -> dict[str, Any]:
                 item["verify_latency_ms"] = None
         reports.append(data)
     return {"reports": reports}
+
+
+def handle_captcha_issue(store: ChallengeStore, payload: Any) -> dict[str, Any]:
+    body = _require_object(payload)
+    family = body.get("family")
+    tier = body.get("tier")
+    if family is not None:
+        family = str(family)
+    if tier is not None:
+        try:
+            tier = int(tier)
+        except (TypeError, ValueError) as exc:
+            raise ApiError(400, "tier must be 1, 2, or 3") from exc
+    # The templates are deterministic. A client-supplied seed would recreate the witness.
+    seed = secrets.randbits(128)
+    try:
+        record = store.issue(family=family, tier=tier, seed=seed)
+    except CaptchaError as exc:
+        raise ApiError(exc.status, exc.message) from exc
+    return store.describe(record.challenge_id)
+
+
+def handle_captcha_show(store: ChallengeStore, challenge_id: str) -> dict[str, Any]:
+    try:
+        return store.describe(challenge_id)
+    except FileNotFoundError as exc:
+        raise ApiError(404, f"unknown challenge {challenge_id}") from exc
+
+
+def handle_captcha_submit(store: ChallengeStore, challenge_id: str, payload: Any) -> dict[str, Any]:
+    body = _require_object(payload)
+    candidate = body.get("candidate")
+    if not isinstance(candidate, str):
+        raise ApiError(400, "candidate must be a string")
+    if len(candidate) > MAX_CANDIDATE_CHARS:
+        raise ApiError(413, "candidate is too large")
+    try:
+        return store.submit(challenge_id, candidate)
+    except CaptchaError as exc:
+        raise ApiError(exc.status, exc.message) from exc
+    except FileNotFoundError as exc:
+        raise ApiError(404, f"unknown challenge {challenge_id}") from exc
 
 
 def dumps(payload: dict[str, Any]) -> bytes:
