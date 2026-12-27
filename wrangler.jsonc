@@ -19,6 +19,16 @@
   },
   "rules": [
     {
+      "type": "ESModule",
+      "globs": ["**/argon2id/**/*.js"],
+      "fallthrough": false
+    },
+    {
+      "type": "CompiledWasm",
+      "globs": ["**/argon2id/**/*.wasm"],
+      "fallthrough": false
+    },
+    {
       "type": "Text",
       "globs": ["**/*.json", "**/*.html", "**/*.css", "**/*.js", "**/*.svg", "**/*.txt"],
       "fallthrough": true

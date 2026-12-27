@@ -20,7 +20,7 @@ This is a local CLI/library. It does not use Docker. Verifiers run in isolated s
 python -m pip install -e ".[dev,native]"
 ```
 
-`native` installs `argon2-cffi` and `psycopg`. The Worker bundle stays free of those native packages. On Cloudflare, Argon2id families are omitted from the random draw because the Worker runtime cannot load them.
+`native` installs `argon2-cffi` and `psycopg`. The Worker bundle does not include those native packages. On Cloudflare, Argon2id uses the vendored WebAssembly build in `src/htsev/web/argon2id`, which exposes the same `argon2.low_level.hash_secret_raw` call the verifiers make.
 
 ## Difficulty tiers
 

@@ -4,6 +4,8 @@ __pycache__/
 .eggs/
 dist/
 build/
+!src/htsev/web/argon2id/dist/
+!src/htsev/web/argon2id/dist/no-simd.wasm
 .pytest_cache/
 .venv/
 venv/

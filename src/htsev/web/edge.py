@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
+from htsev.web.argon2_edge import install as install_argon2
 from htsev.web.d1store import D1Store
 from htsev.web.dispatch import ShowcaseApp
 from htsev.web.pack import materialize_packaged_files
@@ -42,6 +43,7 @@ def _request_headers(request: object) -> dict[str, str]:
 class Default(WorkerEntrypoint):
     async def fetch(self, request: object) -> object:
         materialize_packaged_files()
+        await install_argon2()
         generated = Path(tempfile.gettempdir()) / "htsev-web" / "generated"
         app = ShowcaseApp(generated_dir=generated, store=D1Store(self.env.DB))
         method = str(getattr(request, "method", "GET")).upper()
