@@ -1,5 +1,7 @@
 # Hard to Solve, Easy to Verify
 
+[![test](https://github.com/TheFrozenFire/htsev/actions/workflows/test.yml/badge.svg)](https://github.com/TheFrozenFire/htsev/actions/workflows/test.yml)
+
 `htsev` is a Python library and CLI for problems that are **hard to solve** and **easy to verify**. A solver must produce a witness; a small deterministic checker decides whether that witness is valid. Checking stays cheap even when search is expensive.
 
 The project focuses on that solve-vs-verify asymmetry:
@@ -15,6 +17,8 @@ This is a local CLI/library. It does not use Docker. Verifiers run in isolated s
 - Python 3.11+
 - No runtime third-party dependencies
 - `pytest` for the test suite
+
+The license is MIT. See [LICENSE](LICENSE).
 
 ```bash
 python -m pip install -e ".[dev]"
@@ -138,5 +142,7 @@ Generated instances are stored under `$HTSEV_DATA_DIR` or a temporary directory 
 ```bash
 python -m pytest
 ```
+
+GitHub Actions runs that suite on Python 3.11, 3.12, and 3.13.
 
 The suite covers the schema, subprocess runner, hygiene/soundness checks, every seed problem, the offline generator pipeline, the evaluation harness, and the web API.
