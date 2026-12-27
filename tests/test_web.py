@@ -161,6 +161,20 @@ def test_captcha_feed_hides_witness(web_server: str):
     assert status == 404
     assert "error" in missing
 
+    for _ in range(4):
+        status, graded = _post(
+            web_server + f"/api/captcha/{challenge_id}/submit",
+            {"candidate": "{}"},
+        )
+        assert status == 200
+        assert graded["ok"] is False
+    status, closed = _post(
+        web_server + f"/api/captcha/{challenge_id}/submit",
+        {"candidate": "{}"},
+    )
+    assert status == 409
+    assert closed["error"] == "attempt limit reached"
+
 
 def test_static_files_match_repo_root():
     root = Path(__file__).resolve().parents[1]

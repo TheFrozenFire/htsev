@@ -121,8 +121,11 @@ def _print_captcha(payload: dict, as_json: bool) -> None:
         return
     problem = payload["problem"]
     print(f"challenge {payload['challenge_id']}")
-    print(f"family {payload['family']}  tier {payload['tier']}  attempts {payload['attempts']}")
-    print(f"accepted {payload['accepted']}")
+    print(
+        f"family {payload['family']}  tier {payload['tier']}  "
+        f"attempts {payload['attempts']}/{payload['attempt_limit']}"
+    )
+    print(f"accepted {payload['accepted']}  closed {payload['closed']}")
     print()
     print(problem["title"])
     print(problem["prompt"])
@@ -163,6 +166,9 @@ def cmd_captcha_submit(args: argparse.Namespace) -> int:
         payload = store.submit(args.challenge_id, raw)
     except FileNotFoundError:
         print(f"unknown challenge {args.challenge_id}", file=sys.stderr)
+        return 2
+    except CaptchaError as exc:
+        print(exc.message, file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps(payload, indent=2))

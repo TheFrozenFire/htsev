@@ -11,6 +11,7 @@ import json
 import re
 import secrets
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from htsev.soundness import validate_bundle
 CHALLENGE_ID_RE = re.compile(r"^c[0-9a-f]{16}$")
 RECORD_FILENAME = "challenge.json"
 MAX_ISSUE_ATTEMPTS = 4
+SUBMIT_LIMIT = 5
 
 
 class CaptchaError(Exception):
@@ -104,14 +106,54 @@ class ChallengeStore:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
 
     def issue(self, *, family: str | None, tier: int | None, seed: int) -> ChallengeRecord:
+        with self._lock:
+            return self._issue(family=family, tier=tier, seed=seed)
+
+    def describe(self, challenge_id: str) -> dict[str, Any]:
+        with self._lock:
+            record = self._read_record(challenge_id)
+            bundle = load_bundle(self._dir(challenge_id))
+            return self._public_record(record, bundle)
+
+    def submit(self, challenge_id: str, candidate_raw: str) -> dict[str, Any]:
+        with self._lock:
+            record = self._read_record(challenge_id)
+            if record.accepted:
+                raise CaptchaError("challenge already accepted", status=409)
+            if record.attempts >= SUBMIT_LIMIT:
+                raise CaptchaError("attempt limit reached", status=409)
+            bundle = load_bundle(self._dir(challenge_id))
+            run = run_verifier(bundle, candidate_raw=candidate_raw)
+            record.attempts += 1
+            if run.ok:
+                record.accepted = True
+            self._write_record(record)
+            return {
+                "challenge_id": record.challenge_id,
+                "attempts": record.attempts,
+                "attempt_limit": SUBMIT_LIMIT,
+                "accepted": record.accepted,
+                "closed": self._closed(record),
+                "ok": run.ok,
+                "code": run.code,
+                "reason": run.reason,
+                "latency_ms": round(run.latency_seconds * 1000, 3),
+                "timed_out": run.timed_out,
+                "metrics": dict(run.metrics),
+            }
+
+    def _issue(self, *, family: str | None, tier: int | None, seed: int) -> ChallengeRecord:
         chosen = resolve_family(family, tier, seed)
         challenge_id = self._fresh_id()
         generator = OfflineTemplateGenerator()
         problem = None
+        used_seed = seed
         for offset in range(MAX_ISSUE_ATTEMPTS):
-            candidate = generator.generate(chosen, seed + offset, challenge_id)
+            used_seed = seed + offset
+            candidate = generator.generate(chosen, used_seed, challenge_id)
             candidate.spec.metadata["source"] = "captcha"
             if self._is_sound(candidate):
                 problem = candidate
@@ -126,42 +168,26 @@ class ChallengeStore:
             challenge_id=challenge_id,
             family=chosen,
             tier=FAMILY_TIERS[chosen],
-            seed=seed,
+            seed=used_seed,
         )
         self._write_record(record)
         return record
 
-    def describe(self, challenge_id: str) -> dict[str, Any]:
-        record = self._read_record(challenge_id)
-        bundle = load_bundle(self._dir(challenge_id))
+    def _public_record(self, record: ChallengeRecord, bundle) -> dict[str, Any]:
         return {
             "challenge_id": record.challenge_id,
             "attempts": record.attempts,
+            "attempt_limit": SUBMIT_LIMIT,
             "accepted": record.accepted,
+            "closed": self._closed(record),
             "family": record.family,
             "tier": record.tier,
             "problem": public_problem(bundle),
         }
 
-    def submit(self, challenge_id: str, candidate_raw: str) -> dict[str, Any]:
-        record = self._read_record(challenge_id)
-        bundle = load_bundle(self._dir(challenge_id))
-        run = run_verifier(bundle, candidate_raw=candidate_raw)
-        record.attempts += 1
-        if run.ok:
-            record.accepted = True
-        self._write_record(record)
-        return {
-            "challenge_id": record.challenge_id,
-            "attempts": record.attempts,
-            "accepted": record.accepted,
-            "ok": run.ok,
-            "code": run.code,
-            "reason": run.reason,
-            "latency_ms": round(run.latency_seconds * 1000, 3),
-            "timed_out": run.timed_out,
-            "metrics": dict(run.metrics),
-        }
+    @staticmethod
+    def _closed(record: ChallengeRecord) -> bool:
+        return record.accepted or record.attempts >= SUBMIT_LIMIT
 
     def canonical_witness_raw(self, challenge_id: str) -> str:
         """Operator-side witness. The feed does not return this."""

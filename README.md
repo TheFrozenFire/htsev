@@ -95,7 +95,9 @@ htsev eval --solver naive --out eval-out
 
 ## Agent CAPTCHA feed
 
-`htsev captcha` mints a fresh offline problem and grades a witness against its verifier. The public payload is the prompt, the witness format, the resource limits, and the instance data. It does not include the known witness, the verifier source, the soundness cases, or the generator seed. The templates are deterministic, so publishing the seed would rebuild the witness. The seed stays in `challenge.json` on disk. The HTTP feed picks that seed itself and ignores any seed in the request. The CLI `--seed` flag is only for a local reproducible challenge.
+`htsev captcha` mints a fresh offline problem and grades a witness against its verifier. The public payload is the prompt, the witness format, the resource limits, and the instance data. It does not include the known witness, the verifier source, the soundness cases, or the generator seed. The templates are deterministic, so publishing the seed would rebuild the witness. The seed stays in `challenge.json` on disk. If the first draw fails the soundness check, the stored seed is the draw that succeeded. The HTTP feed picks that seed itself and ignores any seed in the request. The CLI `--seed` flag is only for a local reproducible challenge.
+
+A challenge accepts at most 5 graded submissions. A further submission is refused, and so is any submission after a witness has been accepted. Refusal does not run the verifier and does not spend another attempt.
 
 ```bash
 htsev captcha issue --family hop_sequence --seed 3 --json

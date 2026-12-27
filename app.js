@@ -340,7 +340,7 @@ function renderCaptcha() {
         <p class="prompt">${escapeHtml(problem.prompt)}</p>
         <h3 style="margin-top:18px">Candidate format</h3>
         <p class="format">${escapeHtml(problem.solution_format)}</p>
-        <p class="format">Attempts so far: ${escapeHtml(issued.attempts)}</p>
+        <p class="format">Attempts ${escapeHtml(issued.attempts)} of ${escapeHtml(issued.attempt_limit)}. ${issued.closed ? "This challenge is closed." : "This challenge is open."}</p>
         <textarea id="captcha-candidate" spellcheck="false">${escapeHtml(issued.candidate || "")}</textarea>
         <div class="actions">
           <button class="btn primary" id="captcha-submit">Submit witness</button>

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from htsev.captcha import ChallengeStore, public_problem
+from htsev.captcha import SUBMIT_LIMIT, CaptchaError, ChallengeStore, public_problem
 from htsev.cli import main
 
 
@@ -25,6 +25,9 @@ def test_issue_hides_witness_and_submit_grades_it(tmp_path: Path):
     assert witness.strip() not in encoded
     assert public["problem"]["prompt"]
     assert public["accepted"] is False
+    assert public["closed"] is False
+    assert public["attempt_limit"] == SUBMIT_LIMIT
+    assert on_disk["seed"] == 3
 
     rejected = store.submit(record.challenge_id, "{}")
     assert rejected["ok"] is False
@@ -37,6 +40,36 @@ def test_issue_hides_witness_and_submit_grades_it(tmp_path: Path):
     assert accepted["attempts"] == 2
     assert accepted["accepted"] is True
     assert store.describe(record.challenge_id)["accepted"] is True
+
+
+def test_submit_closes_at_the_attempt_limit_and_after_accept(tmp_path: Path):
+    store = ChallengeStore(tmp_path)
+    record = store.issue(family="hop_sequence", tier=1, seed=4)
+    for index in range(SUBMIT_LIMIT):
+        graded = store.submit(record.challenge_id, "{}")
+        assert graded["ok"] is False
+        assert graded["attempts"] == index + 1
+        assert graded["closed"] is (index + 1 == SUBMIT_LIMIT)
+    try:
+        store.submit(record.challenge_id, "{}")
+    except CaptchaError as exc:
+        assert exc.status == 409
+        assert "attempt limit" in exc.message
+    else:
+        raise AssertionError("a submission past the limit should be refused")
+    assert store.describe(record.challenge_id)["attempts"] == SUBMIT_LIMIT
+
+    accepted = store.issue(family="hop_sequence", tier=1, seed=6)
+    witness = store.canonical_witness_raw(accepted.challenge_id)
+    assert store.submit(accepted.challenge_id, witness)["accepted"] is True
+    try:
+        store.submit(accepted.challenge_id, witness)
+    except CaptchaError as exc:
+        assert exc.status == 409
+        assert "already accepted" in exc.message
+    else:
+        raise AssertionError("a second submission after accept should be refused")
+    assert store.describe(accepted.challenge_id)["attempts"] == 1
 
 
 def test_public_problem_omits_verifier(tmp_path: Path):

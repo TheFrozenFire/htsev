@@ -282,6 +282,8 @@ def handle_captcha_submit(store: ChallengeStore, challenge_id: str, payload: Any
         raise ApiError(413, "candidate is too large")
     try:
         return store.submit(challenge_id, candidate)
+    except CaptchaError as exc:
+        raise ApiError(exc.status, exc.message) from exc
     except FileNotFoundError as exc:
         raise ApiError(404, f"unknown challenge {challenge_id}") from exc
 
